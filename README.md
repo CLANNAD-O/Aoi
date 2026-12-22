@@ -126,10 +126,3 @@ do not use it to disrupt public games or someone else's experience.
 
 See [LICENSE.txt](LICENSE.txt) for the project license and third-party
 component notices.
-
-<p align="center">
-  <sub>
-    Even after the menu closes, the little light remains.<br>
-    — CLANNAD-O
-  </sub>
-</p>
