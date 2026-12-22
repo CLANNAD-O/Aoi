@@ -6,15 +6,11 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/CLANNAD-O/Nagisa/releases/latest"><img src="https://img.shields.io/github/v/release/CLANNAD-O/Nagisa?style=flat-square&color=79a9dc" alt="Latest release"></a>
-  <a href="https://github.com/CLANNAD-O/Nagisa/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/CLANNAD-O/Nagisa/build.yml?branch=master&style=flat-square&label=build&color=8db7df" alt="Build status"></a>
   <a href="https://github.com/CLANNAD-O/Nagisa/blob/master/LICENSE.txt"><img src="https://img.shields.io/github/license/CLANNAD-O/Nagisa?style=flat-square&color=a6c8e8" alt="License"></a>
-  <br>
   <img src="https://img.shields.io/badge/C%2B%2B-23-79a9dc?style=flat-square" alt="C++23">
   <img src="https://img.shields.io/badge/platform-Windows%20x64-8db7df?style=flat-square" alt="Windows x64">
   <img src="https://img.shields.io/badge/target-Unity%20(Mono)-a6c8e8?style=flat-square" alt="Unity Mono">
   <img src="https://img.shields.io/badge/type-native%20DLL-b8d3eb?style=flat-square" alt="Native DLL">
-  <a href="https://github.com/CLANNAD-O/Nagisa/releases"><img src="https://img.shields.io/github/downloads/CLANNAD-O/Nagisa/total?style=flat-square&label=downloads&color=92bce2" alt="Downloads"></a>
 </p>
 
 <p align="center">
