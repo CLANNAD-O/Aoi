@@ -32,7 +32,6 @@ namespace Cheat
     static bool Hooked__Physics_Raycast(void* v1, void* v2, void* v3, float maxDistance, int v5, int v6);
     static void Hooked__PhysGrabObjectImpactDetector_Break(PhysGrabObjectImpactDetector __this, float a1, void* a2, int a3, bool a4);
     static void Hooked__PhysGrabObjectImpactDetector_DestroyObject(PhysGrabObjectImpactDetector __this, bool a1);
-    static bool Hooked__PhotonNetwork_IsMasterClient();
     static void Hooked__ItemBattery_Update(ItemBattery __this);
     static void Hooked__Camera_FireOnPreRender(Unity::Camera __this);
     static void Hooked__ItemGun_Update(ItemGun __this);
@@ -83,7 +82,6 @@ namespace Cheat
         HOOK(::Physics::s_Raycast.Address, Physics_Raycast);
         HOOK(PhysGrabObjectImpactDetector::s_Break.Address, PhysGrabObjectImpactDetector_Break);
         HOOK(PhysGrabObjectImpactDetector::s_DestroyObject.Address, PhysGrabObjectImpactDetector_DestroyObject);
-        //HOOK(::PhotonNetwork::s_IsMasterClient.Address, PhotonNetwork_IsMasterClient);
         HOOK(ItemBattery::s_Update.Address, ItemBattery_Update);
         HOOK(::Camera::s_FireOnPreRender.Address, Camera_FireOnPreRender);
         HOOK(ItemGun::s_Update.Address, ItemGun_Update);
@@ -185,14 +183,24 @@ namespace Cheat
                 }
             }
 
-            if (G->EnemiesPool.Empty())
-                ParseEnemies();
+            {
+                bool needEnemies = false, needItems = false, needLevels = false;
+                {
+                    std::shared_lock<std::shared_mutex> lock(G->PoolsMutex);
+                    needEnemies = G->EnemiesPool.Empty();
+                    needItems = G->ItemsPool.Empty();
+                    needLevels = G->LevelBans.Empty();
+                }
 
-            if (G->ItemsPool.Empty())
-                ParseItems();
+                if (needEnemies)
+                    ParseEnemies();
 
-            if (G->LevelBans.Empty())
-                ParseLevels();
+                if (needItems)
+                    ParseItems();
+
+                if (needLevels)
+                    ParseLevels();
+            }
 
             if (G->EnemyToSpawn)
             {
@@ -399,14 +407,19 @@ namespace Cheat
 
     static void Hooked__PlayerController_FixedUpdate(PlayerController __this)
     {
+        float& walkSpeed = __this.MoveSpeed();
+        float& sprintSpeed = __this.SprintSpeed();
+        float& crouchSpeed = __this.CrouchSpeed();
+        float backup[3] = { walkSpeed, sprintSpeed, crouchSpeed };
+
+        struct SpeedGuard
+        {
+            float& w; float& s; float& c; float b[3];
+            ~SpeedGuard() { w = b[0]; s = b[1]; c = b[2]; }
+        } guard{ walkSpeed, sprintSpeed, crouchSpeed, { backup[0], backup[1], backup[2] } };
+
         try
         {
-            float& walkSpeed = __this.MoveSpeed();
-            float& sprintSpeed = __this.SprintSpeed();
-            float& crouchSpeed = __this.CrouchSpeed();
-
-            float backup[3] = { walkSpeed, sprintSpeed, crouchSpeed };
-
             if (G->InfStamina)
                 __this.EnergyCurrent() = __this.EnergyStart();
 
@@ -415,17 +428,11 @@ namespace Cheat
             crouchSpeed *= (float)G->Accel.Crouching;
 
             G->PlayerController_FixedUpdate_Hook.unsafe_call<void, PlayerController>(__this);
-
-            walkSpeed = backup[0];
-            sprintSpeed = backup[1];
-            crouchSpeed = backup[2];
         }
         catch (System::Exception& ex)
         {
             System::String message = ex.Message();
             Hax::LogError(G->Logger, L"%d: %ls", __LINE__, message != null ? message.ToString().GetRawStringData() : L"Exception without message");
-
-            G->PlayerController_FixedUpdate_Hook.unsafe_call<void, PlayerController>(__this);
         }
     }
 
@@ -443,7 +450,8 @@ namespace Cheat
 
     static void Hooked__PlayerTumble_TumbleRequest(PlayerTumble __this, bool isTumbling, bool playerInput)
     {
-        if (G->NoTumble && __this.playerAvatar().isLocal() && !playerInput)
+        PlayerAvatar avatar = __this.playerAvatar();
+        if (G->NoTumble && avatar && avatar.isLocal() && !playerInput)
             return;
 
         G->PlayerTumble_TumbleRequest_Hook.unsafe_call<void, PlayerTumble, bool, bool>(__this, isTumbling, playerInput);
@@ -454,33 +462,39 @@ namespace Cheat
         try
         {
             PlayerAvatar avatar = PlayerAvatar::instance();
+            bool restoreCrouch = G->Flashlight.InCrouch && avatar;
+            bool wasCrouching = restoreCrouch ? avatar.isCrouching() : false;
 
-            bool wasCrouching = false;
-            if (G->Flashlight.InCrouch && avatar)
+            struct CrouchGuard
             {
-                wasCrouching = avatar.isCrouching();
+                PlayerAvatar a; bool restore; bool prev;
+                ~CrouchGuard() { if (restore && a) a.isCrouching() = prev; }
+            } guard{ avatar, restoreCrouch, wasCrouching };
+
+            if (restoreCrouch)
                 avatar.isCrouching() = false;
-            }
 
             G->FlashlightController_Update_Hook.unsafe_call<void, FlashlightController>(__this);
 
-            if (G->Flashlight.InCrouch && avatar)
-                avatar.isCrouching() = wasCrouching;
-
-            Unity::Light spotLight = __this.spotlight();
-            if ((float)G->Flashlight.Angle != spotLight.GetSpotAngle())
+            if (restoreCrouch)
             {
-                spotLight.SetSpotAngle((float)G->Flashlight.Angle);
+                avatar.isCrouching() = wasCrouching;
+                guard.restore = false;
             }
 
-            spotLight.SetIntensity(spotLight.GetIntensity() * (G->Flashlight.Intensity / 10.f));
+            Unity::Light spotLight = __this.spotlight();
+            if (spotLight)
+            {
+                if ((float)G->Flashlight.Angle != spotLight.GetSpotAngle())
+                    spotLight.SetSpotAngle((float)G->Flashlight.Angle);
+
+                spotLight.SetIntensity(spotLight.GetIntensity() * (G->Flashlight.Intensity / 10.f));
+            }
         }
         catch (System::Exception& ex)
         {
             System::String message = ex.Message();
             Hax::LogError(G->Logger, L"%d: %ls", __LINE__, message != null ? message.ToString().GetRawStringData() : L"Exception without message");
-
-            G->FlashlightController_Update_Hook.unsafe_call<void, FlashlightController>(__this);
         }
     }
 
@@ -580,6 +594,9 @@ namespace Cheat
 
     static float prevPlane;
     static float prevFov;
+    static bool s_PlaneSaved;
+    static bool s_FovSaved;
+    static bool s_CamPosSaved;
     static void Hooked__PostLateUpdateLoop()
     {
         try
@@ -590,17 +607,28 @@ namespace Cheat
             {
                 if (G->BetterVision)
                 {
-                    prevPlane = mainCam.GetFarClipPlane();
+                    if (!s_PlaneSaved)
+                    {
+                        prevPlane = mainCam.GetFarClipPlane();
+                        s_PlaneSaved = true;
+                    }
                     if (prevPlane < 32.f)
                         mainCam.SetFarClipPlane(32.f);
                 }
 
-                prevFov = mainCam.GetFieldOfView();
+                if (!s_FovSaved)
+                {
+                    prevFov = mainCam.GetFieldOfView();
+                    s_FovSaved = true;
+                }
                 if (prevFov < (float)G->Fov)
                     mainCam.SetFieldOfView((float)G->Fov);
 
                 if (G->ThirdPerson && !SpectateCamera::instance())
+                {
                     SetThirdPerson();
+                    s_CamPosSaved = true;
+                }
 
                 if (ShouldDrawEsp())
                 {
@@ -724,13 +752,29 @@ namespace Cheat
             Unity::Camera mainCam = SemiFunc::MainCamera();
             if (mainCam && G->IsInGame)
             {
-                if (G->BetterVision)
+                if (s_PlaneSaved)
+                {
                     mainCam.SetFarClipPlane(prevPlane);
+                    s_PlaneSaved = false;
+                }
 
-                mainCam.SetFieldOfView(prevFov);
+                if (s_FovSaved)
+                {
+                    mainCam.SetFieldOfView(prevFov);
+                    s_FovSaved = false;
+                }
 
-                if (G->ThirdPerson && !SpectateCamera::instance())
+                if (s_CamPosSaved)
+                {
                     mainCam.GetTransform().SetLocalPosition(Unity::Vector3::zero());
+                    s_CamPosSaved = false;
+                }
+            }
+            else
+            {
+                s_PlaneSaved = false;
+                s_FovSaved = false;
+                s_CamPosSaved = false;
             }
         }
         catch (System::Exception& ex)
@@ -751,7 +795,7 @@ namespace Cheat
                 if (PhysGrabber grabber = avatar.physGrabber())
                 {
                     float backup = grabber.grabStrength();
-                    if (G->EasyGrab && backup < 20.f)
+                    if (G->EasyGrab && !G->IsClient && backup < 20.f)
                         grabber.grabStrength() = 20.f;
 
                     G->PhysGrabObject_PhysicsGrabbingManipulation_Hook.unsafe_call<void, PhysGrabObject>(__this);
@@ -792,7 +836,7 @@ namespace Cheat
         G->PostProcessLayer_BuildCommandBuffers_Hook.unsafe_call<void, Unity::PostProcessLayer>(__this);
     }
 
-    void Hooked__PlayerAvatarVisuals_Update(PlayerAvatarVisuals __this)
+    static void Hooked__PlayerAvatarVisuals_Update(PlayerAvatarVisuals __this)
     {
         try
         {
@@ -828,12 +872,18 @@ namespace Cheat
         range = cached;
     }
 
-    static bool g_RaycastMaxDist;
+    static thread_local bool g_RaycastMaxDist = false;
     static void Hooked__PhysGrabber_RayCheck(PhysGrabber __this, bool grab)
     {
         float& range = __this.grabRange();
         float cached = range;
         PlayerAvatar playerAvatar = PlayerAvatar::instance();
+
+        struct RayCheckGuard
+        {
+            float& r; float prev;
+            ~RayCheckGuard() { r = prev; g_RaycastMaxDist = false; }
+        } guard{ range, cached };
 
         if (G->UnlimGrabRange && playerAvatar && __this == playerAvatar.physGrabber()) 
         {
@@ -842,9 +892,6 @@ namespace Cheat
         }
 
         G->PhysGrabber_RayCheck_Hook.unsafe_call<void, PhysGrabber, bool>(__this, grab);
-
-        range = cached;
-        g_RaycastMaxDist = false;
     }
 
     static bool Hooked__Physics_Raycast(void* v1, void* v2, void* v3, float maxDistance, int v5, int v6)
@@ -857,7 +904,7 @@ namespace Cheat
 
     static void Hooked__PhysGrabObjectImpactDetector_Break(PhysGrabObjectImpactDetector __this, float a1, void* a2, int a3, bool a4)
     {
-        if (G->NoDamageValuables && __this.isValuable())
+        if (G->NoDamageValuables && !G->IsClient && __this.isValuable())
             return;
 
         G->PhysGrabObjectImpactDetector_Break_Hook.unsafe_call<void, PhysGrabObjectImpactDetector, float, void*, int, bool>(__this, a1, a2, a3, a4);
@@ -865,32 +912,19 @@ namespace Cheat
 
     static void Hooked__PhysGrabObjectImpactDetector_DestroyObject(PhysGrabObjectImpactDetector __this, bool a1)
     {
-        if (G->NoDamageValuables && __this.isValuable())
+        if (G->NoDamageValuables && !G->IsClient && __this.isValuable())
             return;
 
         G->PhysGrabObjectImpactDetector_DestroyObject_Hook.unsafe_call<void, PhysGrabObjectImpactDetector, bool>(__this, a1);
-    }
-
-    static bool g_PretendMaster;
-    static bool Hooked__PhotonNetwork_IsMasterClient()
-    {
-        if (g_PretendMaster)
-        {
-            g_PretendMaster = false;
-            return true;
-        }
-        return G->PhotonNetwork_IsMasterClient_Hook.unsafe_call<bool>();
     }
 
     static void Hooked__ItemBattery_Update(ItemBattery __this)
     {
         try
         {
-            if (G->InfBattery && __this.batteryLifeInt() < __this.batteryBars() && __this.physGrabObject().grabbedLocal())
+            if (G->InfBattery && !G->IsClient && __this.batteryLifeInt() < __this.batteryBars() && __this.physGrabObject().grabbedLocal())
             {
-                //g_PretendMaster = true;
                 __this.BatteryFullPercentChange(__this.batteryBars(), false);
-                //g_PretendMaster = false;
             }
         }
         catch (System::Exception& ex)
@@ -992,18 +1026,32 @@ namespace Cheat
     {
         try
         {
-            if (G->LevelBans.Size() > 0)
+            std::shared_lock<std::shared_mutex> lock(G->PoolsMutex);
+            const size_t totalLevels = G->LevelBans.Size();
+            if (totalLevels > 0 && G->TotalBans < totalLevels)
             {
                 List<Level> levels = RunManager::instance().levels();
-
-                LevelBan* levelBan = &G->LevelBans[0];
                 Level prevLevel = __this.previousRunLevel();
+                const bool avoidPrev = (totalLevels - G->TotalBans) > 1 && prevLevel;
 
-                while (!levelBan->Allowed || ((G->LevelBans.Size() - G->TotalBans) > 1 && prevLevel && levels[levelBan->Index] == prevLevel))
-                    levelBan = &G->LevelBans[rand() % G->LevelBans.Size()];
+                const size_t start = (size_t)rand() % totalLevels;
+                const LevelBan* chosen = nullptr;
+                for (size_t offset = 0; offset < totalLevels; ++offset)
+                {
+                    const LevelBan& candidate = G->LevelBans[(start + offset) % totalLevels];
+                    if (!candidate.Allowed)
+                        continue;
+                    if (avoidPrev && levels[candidate.Index] == prevLevel)
+                        continue;
+                    chosen = &candidate;
+                    break;
+                }
 
-                __this.levelCurrent() = levels[levelBan->Index];
-                return;
+                if (chosen != nullptr)
+                {
+                    __this.levelCurrent() = levels[chosen->Index];
+                    return;
+                }
             }
         }
         catch (Exception& ex)
@@ -1112,7 +1160,7 @@ namespace Cheat
             return;
 
         auto setups = dir.cosmeticWorldObjectSetups();
-        if (setups == null || rarity < 1 || rarity >= setups.Count())
+        if (setups == null || rarity < 0 || rarity >= setups.Count())
             return;
 
         CosmeticWorldObjectSetup setup = setups[rarity];
@@ -1122,20 +1170,23 @@ namespace Cheat
         Transform transform = camera.GetTransform();
         Vector3 pos = transform.GetPosition() + transform.GetForward() * 2.f - transform.GetUp();
 
-        if (GameManager::instance().gameMode() == 0)
-            Unity::Object::Instantiate<Unity::GameObject>(setup.prefab().Prefab(), pos, Quaternion::identity());
-        else
+        if (SemiFunc::IsMasterClient())
             Photon::PhotonNetwork::InstantiateRoomObject(setup.prefab().resourcePath(), pos, Quaternion::identity());
+        if (!SemiFunc::IsMultiplayer())
+            Unity::Object::Instantiate<Unity::GameObject>(setup.prefab().Prefab(), pos, Quaternion::identity());
     }
 
     static void ParseEnemies()
     {
         EnemyDirector dir = EnemyDirector::instance();
-        if (!G->EnemiesPool.Empty() || !dir)
+        if (!dir)
+            return;
+
+        std::unique_lock<std::shared_mutex> lock(G->PoolsMutex);
+        if (!G->EnemiesPool.Empty())
             return;
 
         Hax::LogDebug(G->Logger, L"Parsing enemies");
-        //G->LoadRequests.reserve(50);
 
         List<EnemySetup> setups[3] = {dir.enemiesDifficulty1(), dir.enemiesDifficulty2(), dir.enemiesDifficulty3()};
         for (size_t i = 0; i < 3; ++i)
@@ -1151,17 +1202,26 @@ namespace Cheat
 
                 for (PrefabRef ref : setup.spawnObjects())
                 {
-                    auto req = Unity::Resources::LoadAsync(ref.resourcePath());
-                    //G->LoadRequests.push_back(new LoadRequest(setup, req));
+                    if (ref == null)
+                        continue;
 
-                    Hax::WStringView enemyName = ref.prefabName().begin() + 8;
+                    String prefabName = ref.prefabName();
+                    if (prefabName == null)
+                        continue;
+
+                    auto req = Unity::Resources::LoadAsync(ref.resourcePath());
+
+                    const int len = prefabName.GetLength();
+                    Hax::WStringView enemyName = len > 8
+                        ? Hax::WStringView{ prefabName.GetRawStringData() + 8, (size_t)(len - 8) }
+                        : prefabName.ToHaxView();
 
                     EnemySetup& entry = G->EnemiesPool.FindOrAdd(enemyName);
                     if (!entry)
                     {
                         entry = setup;
-                        GCHandle::Alloc(name, true);
-                        Hax::LogDebug(G->Logger, L"Enemy parsed %ls", enemyName.begin());
+                        GCHandle::Alloc(prefabName, true);
+                        Hax::LogDebug(G->Logger, L"Enemy parsed %.*ls", (int)enemyName.Length(), enemyName.Data());
                     }
                 }
             }
@@ -1172,9 +1232,11 @@ namespace Cheat
     {
         if (StatsManager manager = StatsManager::instance())
         {
-            auto itemDict = manager.itemDictionary();
-            int nItems = itemDict.Count();
+            std::unique_lock<std::shared_mutex> lock(G->PoolsMutex);
+            if (!G->ItemsPool.Empty())
+                return;
 
+            auto itemDict = manager.itemDictionary();
             if (itemDict.Count() == 0)
                 manager.LoadItemsFromFolder();
 
@@ -1183,14 +1245,19 @@ namespace Cheat
                 if (!entry.Value)
                     continue;
 
-                Hax::WStringView name = entry.Value.itemName().ToHaxView();
+                String itemName = entry.Value.itemName();
+                if (itemName == null)
+                    continue;
+
+                Hax::WStringView name = itemName.ToHaxView();
 
                 if (!G->ItemsPool.Contains(name))
                 {
+                    GCHandle::Alloc(itemName, true);
                     G->ItemsPool.Insert(name, entry.Value);
                     auto req = Resources::LoadAsync(entry.Value.prefab().resourcePath());
 
-                    Hax::LogDebug(G->Logger, L"Item parsed %s", name.begin());
+                    Hax::LogDebug(G->Logger, L"Item parsed %.*ls", (int)name.Length(), name.Data());
                 }
             }
         }
@@ -1200,6 +1267,10 @@ namespace Cheat
     {
         if (RunManager manager = RunManager::instance())
         {
+            std::unique_lock<std::shared_mutex> lock(G->PoolsMutex);
+            if (!G->LevelBans.Empty())
+                return;
+
             Hax::LogDebug(G->Logger, L"Parsing levels");
 
             System::List<Level> levels = manager.levels();
@@ -1208,12 +1279,14 @@ namespace Cheat
             for (int i = 0; i < levels.Count(); ++i)
             {
                 System::String levelName = levels[i].NarrativeName();
+                if (levelName == null)
+                    continue;
 
                 LevelBan ban = {levelName.ToHaxView(), i, true};
                 G->LevelBans.PushBack(ban);
 
                 GCHandle::Alloc(levelName, true);
-                Hax::LogDebug(G->Logger, L"Parsed level %s", levelName.begin());
+                Hax::LogDebug(G->Logger, L"Parsed level %.*ls", levelName.GetLength(), levelName.GetRawStringData());
             }
 
             std::sort(G->LevelBans.begin(), G->LevelBans.end(), [](const LevelBan& o1, const LevelBan& o2) { return o1.Name < o2.Name; });

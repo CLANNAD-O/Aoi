@@ -50,7 +50,7 @@ session more enjoyable.
 | Movement | Infinite stamina and jumps, walk/sprint/crouch speed |
 | Grabbing | Strength, range, and overload controls |
 | Upgrades | Automatic or manual upgrade and medkit use |
-| Entities | Enemy spawning, blindness, hold-time control, ESP |
+| Entities | Enemy spawning, hold-time control, ESP |
 | Players | ESP, chams, tumble, revive/kill, voice chat toggle |
 | Vision | Enhanced vision, third person, FOV, dead-head charge |
 | Flashlight | Intensity, angle, and crawling support |

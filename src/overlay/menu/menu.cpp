@@ -34,7 +34,8 @@ namespace Cheat
 
     void ToggleMenuVisibility()
     {
-        ::PostMessageW(G->GameWndHandle, WM_USER, 0, 0);
+        if (G->ToggleMenuMsg != 0)
+            ::PostMessageW(G->GameWndHandle, G->ToggleMenuMsg, 0, 0);
     }
 
     void PrepareMenu()

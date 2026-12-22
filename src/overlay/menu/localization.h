@@ -21,7 +21,7 @@ X(LocKey_WalkingSpeed, L"Walking speed", L"Скорость ходьбы") \
 X(LocKey_RunningSpeed, L"Running speed", L"Скорость бега") \
 X(LocKey_CrouchingSpeed, L"Crouching speed", L"Скорость ползания") \
 X(LocKey_InfiniteJumps, L"Infinite jumps", L"Бесконечные прыжки") \
-X(LocKey_DontTumble, L"Dont tumble", L"Не падать") \
+X(LocKey_DontTumble, L"Don't tumble", L"Не падать") \
 X(LocKey_DisableTumbling, L"Disable tumbling from external sources", L"Отключает падение от внешних источников") \
 X(LocKey_GRAB, L"GRAB", L"ЗАХВАТ") \
 X(LocKey_HighStrength, L"High strength", L"Большая сила") \
@@ -50,19 +50,17 @@ X(LocKey_DisplayThroughWalls, L"Display through walls", L"Отображать �
 X(LocKey_DisplayBoxesThroughWalls, L"Display boxes through walls", L"Отображать ящики через стены") \
 X(LocKey_WithinSelectedDistance, L"Within selected distance", L"В пределах выбранной дистанции") \
 X(LocKey_DisplayDistance, L"Display distance", L"Дистанция отображения") \
-X(LocKey_XrayHighlight, L"X-ray hightlight", L"Рентген подсветка") \
+X(LocKey_XrayHighlight, L"X-ray highlight", L"Рентген подсветка") \
 X(LocKey_NotAllHighlighted, L"Some objects are not highlighted", L"Некоторые предметы не подсвечиваются") \
 X(LocKey_VALUE, L"VALUE", L"ЦЕНА") \
-X(LocKey_NoDamageValuables, L"Valuables dont get damage", L"Ценности не получают повреждений") \
+X(LocKey_NoDamageValuables, L"Valuables don't get damage", L"Ценности не получают повреждений") \
 X(LocKey_ChangeValue, L"Change value of all valuables:", L"Изменить цену всех ценностей:") \
 X(LocKey_ToZero, L"To zero", L"На ноль") \
 X(LocKey_ToMax, L"To max", L"На максимальную") \
 X(LocKey_EXTRACTION, L"EXTRACTION POINTS", L"ТОЧКИ СБОРА") \
 X(LocKey_ActivateNext, L"Activate next", L"Активировать следующую точку") \
 X(LocKey_ENEMIES, L"ENEMIES", L"ВРАГИ") \
-X(LocKey_Spawn, L"Spawn", L"Заспавить") \
-X(LocKey_SpawnAlt, L"Spawn", L"Заспавнить") \
-X(LocKey_CantSeePlayers, L"Cant see players", L"Не видят игроков") \
+X(LocKey_Spawn, L"Spawn", L"Заспавнить") \
 X(LocKey_NoGrabLimit, L"No grab time limitation", L"Можно держать вечно") \
 X(LocKey_PLAYERS, L"PLAYERS", L"ИГРОКИ") \
 X(LocKey_Tumble, L"Tumble", L"Уронить") \
@@ -76,7 +74,6 @@ X(LocKey_GENERAL, L"GENERAL", L"ОБЩЕЕ") \
 X(LocKey_LevelsCompleted, L"Number of levels completed", L"Количество пройденных уровней") \
 X(LocKey_NextLevel, L"Go next level", L"Перейти на следующий уровень") \
 X(LocKey_MAPFILTER, L"MAP FILTER", L"ФИЛЬТР КАРТ") \
-X(LocKey_MapFilterDesc, L"Select maps that will not be set. Available if you are host", L"Выберите карты которые не будут выпадать. Доступно если вы хост") \
 X(LocKey_GUNS, L"GUNS", L"ОРУЖИЕ") \
 X(LocKey_MaxBatteryGun, L"Max battery", L"Максимальная батарея") \
 X(LocKey_LaserCrosshair, L"Laser crosshair", L"Лазерный прицел") \
@@ -92,7 +89,7 @@ X(LocKey_SETTINGS, L"SETTINGS", L"НАСТРОЙКИ") \
 X(LocKey_Language, L"Language", L"Язык") \
 X(LocKey_Hotkey, L"Hotkey", L"Горячая клавиша") \
 X(LocKey_OpenCloseMenu, L"Open / close menu", L"Открыть / закрыть меню") \
-X(LocKey_DarkenBackground, L"Darken the screen behind the menu", L"Затемнять экрана позади меню")\
+X(LocKey_DarkenBackground, L"Darken the screen behind the menu", L"Затемнять экран позади меню")\
 X(LocKey_CrouchRest, L"Crouch rest", L"Восст. в приседе") \
 X(LocKey_ExtraJump, L"Extra jump", L"Доп. прыжок") \
 X(LocKey_Range, L"Range", L"Дальность") \

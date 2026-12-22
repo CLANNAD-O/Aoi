@@ -185,19 +185,19 @@ namespace Cheat
                             if (!item || !item.itemAttributes() || !item.itemToggle())
                                 continue;
 
-                            UpgradeData& data = G->UpgradesData[(int)UpgradeType::N];
+                            const UpgradeData* data = &G->UpgradesData[(int)UpgradeType::N];
                             Hax::WStringView name = item.itemAttributes().itemAssetName().ToHaxView();
                             for (size_t j = 0; j < (size_t)UpgradeType::N; ++j)
                             {
                                 if (name.EndsWith(G->UpgradesData[j].InternalNameEnd))
                                 {
-                                    data = G->UpgradesData[j];
+                                    data = &G->UpgradesData[j];
                                     break;
                                 }
                             }
 
                             bool disabled = item.itemToggle().toggleState() == true;
-                            if (AutoLayoutButton(LINE_ID + i * 5542, G->Loc[data.LocKey], {.Disabled = disabled, .Icon = data.Icon}))
+                            if (AutoLayoutButton(LINE_ID + i * 5542, G->Loc[data->LocKey], {.Disabled = disabled, .Icon = data->Icon}))
                                 G->UpgradeToToggle = item;
                         }
                     }
@@ -220,19 +220,19 @@ namespace Cheat
                         if (!aid || !aid.itemAttributes() || !aid.itemToggle())
                             continue;
 
-                        AidData& data = G->AidsData[(int)AidType::N];
+                        const AidData* data = &G->AidsData[(int)AidType::N];
                         Hax::WStringView name = aid.itemAttributes().itemAssetName().ToHaxView();
                         for (size_t j = 0; j < (size_t)AidType::N; ++j)
                         {
                             if (name.EndsWith(G->AidsData[j].InternalNameEnd))
                             {
-                                data = G->AidsData[j];
+                                data = &G->AidsData[j];
                                 break;
                             }
                         }
 
                         bool disabled = aid.itemToggle().toggleState() == true || IsPlayerFullHp();
-                        if (AutoLayoutButton(LINE_ID + i * 5542, G->Loc[data.LocKey], {.Disabled = disabled, .Icon = data.Icon}))
+                        if (AutoLayoutButton(LINE_ID + i * 5542, G->Loc[data->LocKey], {.Disabled = disabled, .Icon = data->Icon}))
                             G->AidToToggle = aid;
                     }
                 }

@@ -56,6 +56,7 @@ namespace Cheat
                 Hax::Vector2 sz = CalcButtonSize(G->Loc[LocKey_Spawn]);
                 Hax::Gui::BeginHorizontal(spacing2);
                 {
+                    std::shared_lock<std::shared_mutex> lock(G->PoolsMutex);
                     size_t nItems = G->ItemsPool.Size();
                     constexpr size_t dropListId = Hax::Hash(L"ItemSelect");
                     const float dropListW = Hax::Gui::GetContentRegionAvail().X - spacing2 - sz.X;
@@ -87,7 +88,7 @@ namespace Cheat
                         EndDropList();
                     }
 
-                    bool enabled = !G->IsClient && s_SelectedItem < G->ItemsPool.Size() && G->IsInGame;
+                    bool enabled = !G->IsClient && s_SelectedItem != null && G->IsInGame;
                     if (Button(LINE_ID, G->Loc[LocKey_Spawn], {}, {.Enabled = enabled}))
                         G->ItemToSpawn = s_SelectedItem;
                 }

@@ -42,6 +42,7 @@ namespace Cheat
                 Hax::Vector2 sz = CalcButtonSize(G->Loc[LocKey_Spawn]);
                 Hax::Gui::BeginHorizontal(spacing2);
                 {
+                    std::shared_lock<std::shared_mutex> lock(G->PoolsMutex);
                     constexpr size_t dropListId = Hax::Hash(L"EnemySelect");
                     const float dropListW = Hax::Gui::GetContentRegionAvail().X - spacing2 - sz.X;
 
@@ -173,7 +174,7 @@ namespace Cheat
                             PlayerAvatar avatar = PlayerAvatar::instance();
                             PlayerVoiceChat chat = avatar ? avatar.voiceChat() : nullptr;
 
-                            bool disabled = !G->IsInGame || !avatar.voiceChatFetched() || !chat;
+                            bool disabled = !G->IsInGame || !avatar || !avatar.voiceChatFetched() || !chat;
 
                             const float btnW = (w - 5_px) / 2.f;
                             if (Button(LINE_ID, G->Loc[LocKey_Alive], {}, { .Enabled = !disabled && chat.inLobbyMixer(), .MinW = btnW }))

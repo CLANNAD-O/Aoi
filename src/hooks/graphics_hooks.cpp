@@ -116,11 +116,6 @@ namespace Cheat
         if (G->RenderTarget == nullptr)
             CreateRenderTarget(swapChain);
 
-        G->NoGrabMaxTime &= !G->IsClient;
-        G->NoDamageValuables &= !G->IsClient;
-        G->EasyGrab &= !G->IsClient;
-        G->InfBattery &= !G->IsClient;
-
         ID3D11RenderTargetView* gameRTV = nullptr;
         ID3D11DepthStencilView* backupDSV = nullptr;
         bool renderTargetsBackedUp = false;

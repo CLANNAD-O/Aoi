@@ -203,6 +203,10 @@ namespace Cheat
         Hax::TripleBuffer<CosmeticBoxEspData> CosmeticBoxesEspBuffer{20};
 
 
+        // Pools sync (game thread writes, render thread reads)
+        std::shared_mutex                   PoolsMutex;
+        UINT                                ToggleMenuMsg;
+
         // Misc
         Hax::Handle                         UvmThread;
         const Hax::WStringView*             Loc = g_LocDict[0];
@@ -220,7 +224,6 @@ namespace Cheat
         SafetyHookInline                    MonoRuntimeInvokeHook;
 
         SafetyHookInline                    SetCursorHook;
-        SafetyHookInline                    GetRawInputDataHook;
         SafetyHookInline                    GetCursorPosHook;
         SafetyHookInline                    ShowCursorHook;
         SafetyHookInline                    ClipCursorHook;
@@ -234,7 +237,6 @@ namespace Cheat
         SafetyHookInline                    GetMessageWHook;
         SafetyHookInline                    TerminateProcessHook;
 
-        SafetyHookInline                    Application_Quit_Hook;
         SafetyHookInline                    EventSystem_Update_Hook;
         SafetyHookInline                    PlayerHealth_Hurt_Hook;
         SafetyHookInline                    PlayerAvatar_PlayerDeath_Hook;
@@ -244,9 +246,6 @@ namespace Cheat
         SafetyHookInline                    FlashlightController_Update_Hook;
         SafetyHookInline                    ItemUpgrade_Update_Hook;
         SafetyHookInline                    ItemHealthPack_Update_Hook;
-        SafetyHookInline                    UpdateLoop_Hook;
-        SafetyHookInline                    PostLateUpdateLoop_Hook;
-        SafetyHookInline                    PresentAfterDrawLoop_Hook;
         SafetyHookInline                    PhysGrabObject_PhysicsGrabbingManipulation_Hook;
         SafetyHookInline                    PostProcessLayer_BuildCommandBuffers_Hook;
         SafetyHookInline                    PlayerAvatarVisuals_Update_Hook;
@@ -255,7 +254,6 @@ namespace Cheat
         SafetyHookInline                    Physics_Raycast_Hook;
         SafetyHookInline                    PhysGrabObjectImpactDetector_Break_Hook;
         SafetyHookInline                    PhysGrabObjectImpactDetector_DestroyObject_Hook;
-        SafetyHookInline                    PhotonNetwork_IsMasterClient_Hook;
         SafetyHookInline                    ItemBattery_Update_Hook;
         SafetyHookInline                    Camera_FireOnPreRender_Hook;
         SafetyHookInline                    ItemGun_Update_Hook;

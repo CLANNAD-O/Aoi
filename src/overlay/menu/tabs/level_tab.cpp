@@ -79,11 +79,12 @@ namespace Cheat
                 {
                     Hax::Gui::BeginHorizontal(5_px);
                     {
-                        bool lastMap = G->TotalBans + 1 == G->LevelBans.Size();
+                        std::unique_lock<std::shared_mutex> lock(G->PoolsMutex);
+                        bool lastMap = G->TotalBans + 1 >= G->LevelBans.Size();
                         for (size_t i = 0; i < G->LevelBans.Size(); ++i)
                         {
                             LevelBan& ban = G->LevelBans[i];
-                            bool disabled = G->IsClient || lastMap && ban.Allowed;
+                            bool disabled = G->IsClient || (lastMap && ban.Allowed);
                             if (Selectable(LINE_ID + i * 10000, ban.Name, !G->IsClient && !ban.Allowed, { .AutoLayout = true, .Disabled = disabled, .R = 5_px }))
                             {
                                 ban.Allowed = !ban.Allowed;

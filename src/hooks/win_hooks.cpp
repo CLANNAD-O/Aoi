@@ -24,19 +24,21 @@ namespace Cheat
     void Hook(void* ptr, void* detour, SafetyHookInline& out, const char* name)
     {
         auto res = SafetyHookInline::create(ptr, detour, out);
-        HAX_PANIC(!res.has_value(), &G->Logger, L"Failed to hooks %hs. Error %d", name, (int)res->type);
+        HAX_PANIC(!res.has_value(), &G->Logger, L"Failed to hook %hs. Error %d", name, (int)res->type);
     }
 
     void HookModuleProc(HMODULE module, const char* procName, void* procHook, SafetyHookInline& out)
     {
         void* procPtr = ::GetProcAddress(module, procName);
-        HAX_PANIC(procPtr != nullptr, &G->Logger, L"Proc %s not found", procName);
+        HAX_PANIC(procPtr != nullptr, &G->Logger, L"Proc %hs not found", procName);
 
         Hook(procPtr, procHook, out, procName);
     }
 
     void HookWinProcs()
     {
+        G->ToggleMenuMsg = ::RegisterWindowMessageW(L"Nagisa_ToggleMenu");
+
         HMODULE user32 = GetModuleHandleW(L"user32.dll");
         HookModuleProc(user32, "SetCursor",         Hooked_SetCursor,        G->SetCursorHook);
         HookModuleProc(user32, "ClipCursor",        Hooked_ClipCursor,       G->ClipCursorHook);
@@ -138,7 +140,7 @@ namespace Cheat
 
     static void HandleMessage(MSG* msg)
     {
-        if (msg->message == WM_USER)
+        if (G->ToggleMenuMsg != 0 && msg->message == G->ToggleMenuMsg)
             G->MenuVisible ? CloseMenu() : OpenMenu();
 
         if (Hax::Gui::HandleWndMsg(msg->hwnd, msg->message, msg->wParam, msg->lParam))
@@ -296,5 +298,7 @@ namespace Cheat
         G->GameInputPrevented = false;
         G->LockedCursorPos.Reset();
         G->MenuVisible = false;
+
+        Hax::IniSave(G->Config);
     }
 }

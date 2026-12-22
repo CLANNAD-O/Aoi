@@ -46,12 +46,12 @@ namespace Cheat
         if (!shouldDrawEsp)
             return;
 
-        size_t i1 = 9999;
-        size_t i2 = 9999;
-        size_t i3 = 9999;
-        size_t i4 = 9999;
-        size_t i5 = 9999;
-        size_t i6 = 9999;
+        size_t i1 = SIZE_MAX;
+        size_t i2 = SIZE_MAX;
+        size_t i3 = SIZE_MAX;
+        size_t i4 = SIZE_MAX;
+        size_t i5 = SIZE_MAX;
+        size_t i6 = SIZE_MAX;
 
         Hax::Vector<EnemyEspData>& buf1 = G->EnemiesEspBuffer.GetFront();
         Hax::Vector<ValuableEspData>& buf2 = G->ValuablesEspBuffer.GetFront();
@@ -92,12 +92,12 @@ namespace Cheat
 
         while (i1 < buf1.Size() || i2 < buf2.Size() || i3 < buf3.Size() || i4 < buf4.Size() || i5 < buf5.Size() || i6 < buf6.Size())
         {
-            float d1 = i1 < buf1.Size() ? buf1[i1].Distance : FLT_MIN;
-            float d2 = i2 < buf2.Size() ? buf2[i2].Distance : FLT_MIN;
-            float d3 = i3 < buf3.Size() ? buf3[i3].Distance : FLT_MIN;
-            float d4 = i4 < buf4.Size() ? buf4[i4].Distance : FLT_MIN;
-            float d5 = i5 < buf5.Size() ? buf5[i5].Distance : FLT_MIN;
-            float d6 = i6 < buf6.Size() ? buf6[i6].Distance : FLT_MIN;
+            float d1 = i1 < buf1.Size() ? buf1[i1].Distance : -FLT_MAX;
+            float d2 = i2 < buf2.Size() ? buf2[i2].Distance : -FLT_MAX;
+            float d3 = i3 < buf3.Size() ? buf3[i3].Distance : -FLT_MAX;
+            float d4 = i4 < buf4.Size() ? buf4[i4].Distance : -FLT_MAX;
+            float d5 = i5 < buf5.Size() ? buf5[i5].Distance : -FLT_MAX;
+            float d6 = i6 < buf6.Size() ? buf6[i6].Distance : -FLT_MAX;
 
             if (d1 >= d2 && d1 >= d3 && d1 >= d4 && d1 >= d5 && d1 >= d6)       { DrawEnemyEsp(buf1[i1++]);     }
             else if (d2 >= d1 && d2 >= d3 && d2 >= d4 && d2 >= d5 && d2 >= d6)  { DrawValuableEsp(buf2[i2++]);  }
@@ -119,6 +119,9 @@ namespace Cheat
             return {};
 
         EnemyParent parent = enemy.enemyParent();
+        if (!parent)
+            return {};
+
         if (parent.enemyName() == L"Spewer")
         {
             EnemySlowMouth comp = enemy.GetComponent<EnemySlowMouth>();
@@ -130,11 +133,20 @@ namespace Cheat
         if (EnemyRigidbody rb = enemy.Rigidbody())
         {
             PhysGrabObject grabObj = rb.physGrabObject();
+            if (!grabObj)
+                return {};
             enemyBounds = Unity::Bounds(grabObj.centerPoint(), grabObj.boundingBox());
         }
         else
         {
-            enemyBounds = enemy.GetTransform().GetChild(1).GetChild(0).GetComponent<Unity::Collider>().GetBounds();
+            Unity::Transform child1 = enemy.GetTransform().GetChild(1);
+            if (child1)
+            {
+                Unity::Transform child0 = child1.GetChild(0);
+                Unity::Collider col = child0 ? child0.GetComponent<Unity::Collider>() : nullptr;
+                if (col)
+                    enemyBounds = col.GetBounds();
+            }
         }
 
         Unity::Rect bounds = CalcBoundsInScreenSpace(enemyBounds, mainCam);
@@ -144,11 +156,13 @@ namespace Cheat
             return {};
 
         EnemyHealth health = enemy.Health();
+        if (!health)
+            return {};
 
         return EnemyEspData
         {
             .Box = bounds,
-            .Name = enemy.enemyParent().enemyName().ToHaxView(),
+            .Name = parent.enemyName().ToHaxView(),
             .Distance = dist,
             .CurHp = health.healthCurrent(),
             .MaxHp = health.health(),
@@ -161,6 +175,8 @@ namespace Cheat
             return {};
 
         Unity::Camera cam = GameDirector::instance().MainCamera();
+        if (!cam)
+            return {};
         float dist = cam.GetTransform().GetPosition().Distance(obj.GetTransform().GetPosition());
         if (dist < 2.f || dist > (float)G->ValuablesEspRange)
             return {};
@@ -272,6 +288,9 @@ namespace Cheat
             if (head && head.GetEnabled())
             {
                 System::Array<Unity::Collider> colliders = head.colliders();
+                if (colliders == null || colliders.Length() == 0)
+                    return {};
+
                 Unity::Bounds bounds = colliders[0].GetBounds();
                 for (auto col : colliders)
                     bounds.Encapsulate(col.GetBounds());
@@ -303,12 +322,23 @@ namespace Cheat
             return {};
 
         PlayerAvatarVisuals visuals = avatar.playerAvatarVisuals();
-        Unity::Bounds bounds2 = visuals.headSideTransform().GetComponent<Unity::Collider>().GetBounds();
+        if (!visuals)
+            return {};
+
+        Unity::Transform headSide = visuals.headSideTransform();
+        Unity::Collider headCol = headSide ? headSide.GetComponent<Unity::Collider>() : nullptr;
+        if (!headCol)
+            return {};
+
+        Unity::Bounds bounds2 = headCol.GetBounds();
         Unity::Vector3 ext = bounds2.Extents;
-        for (Unity::Collider col2 : visuals.legTwistTransform().GetComponentsInChildren<Unity::Collider>())
+        if (Unity::Transform legTwist = visuals.legTwistTransform())
         {
-            if (col2)
-                bounds2.Encapsulate(col2.GetBounds());
+            for (Unity::Collider col2 : legTwist.GetComponentsInChildren<Unity::Collider>())
+            {
+                if (col2)
+                    bounds2.Encapsulate(col2.GetBounds());
+            }
         }
         if (bounds2.Extents == Unity::Vector3::zero())
         {
@@ -326,6 +356,8 @@ namespace Cheat
             return {};
 
         PlayerHealth health = avatar.playerHealth();
+        if (!health)
+            return {};
 
         return PlayerEspData
         {
@@ -378,7 +410,8 @@ namespace Cheat
         Text(G->NunitoSans_Bold, data.Name, Hax::Vector2(data.Box.GetCenter().X, data.Box.Min.Y - 2.f), 0xFFFFFFFF, fontH, VerticalAlignment_Top, HorizontalAlignment_Center);
         VertHealthBar(data.Box.Min.X - 10.f, data.Box.Min.Y, 3.f, data.Box.GetSize().Y, data.CurHp, data.MaxHp);
 
-        Hax::Gui::Color lerped = Hax::Lerp(0xFF0000FF, Hax::Gui::Color(0x00FF00FF), (float)data.CurHp / data.MaxHp);
+        float hpRatio = data.MaxHp > 0 ? Hax::Clamp((float)data.CurHp / (float)data.MaxHp, 0.f, 1.f) : 0.f;
+        Hax::Gui::Color lerped = Hax::Lerp(0xFF0000FF, Hax::Gui::Color(0x00FF00FF), hpRatio);
         Hax::WStringBuilder<16> sb;
         sb.AppendF(L"%d", data.CurHp);
         Text(G->NunitoSans_Bold, sb.View(), Hax::Vector2(data.Box.Min.X - 15.f, data.Box.Min.Y), lerped, fontH, VerticalAlignment_Bottom, HorizontalAlignment_Left);
@@ -422,7 +455,8 @@ namespace Cheat
         {
             VertHealthBar(data.Box.Min.X - 10_px, data.Box.Min.Y, 3_px, data.Box.GetSize().Y, data.CurHp, data.MaxHp);
 
-            Hax::Gui::Color lerped = Hax::Lerp(Hax::Gui::Color(0xFF0000FF), Hax::Gui::Color(0x00FF00FF), (float)data.CurHp / data.MaxHp);
+            float hpRatio = data.MaxHp > 0 ? Hax::Clamp((float)data.CurHp / (float)data.MaxHp, 0.f, 1.f) : 0.f;
+            Hax::Gui::Color lerped = Hax::Lerp(Hax::Gui::Color(0xFF0000FF), Hax::Gui::Color(0x00FF00FF), hpRatio);
             Hax::WStringBuilder<16> sb;
             sb.AppendF(L"%d", data.CurHp);
             Text(G->NunitoSans_Bold, sb.View(), Hax::Vector2(data.Box.Min.X - 15_px, data.Box.Min.Y), lerped, EspFontSize(), VerticalAlignment_Bottom, HorizontalAlignment_Left);
@@ -478,7 +512,7 @@ namespace Cheat
 
     static void VertHealthBar(float x, float y, float width, float height, float cur, float max)
     {
-        float coef = Hax::Clamp(cur / max, 0.f, 1.f);
+        float coef = max > 0.f ? Hax::Clamp(cur / max, 0.f, 1.f) : 0.f;
         Hax::Gui::Color lerped = Hax::Lerp(Hax::Gui::Color(0xFF0000FF), Hax::Gui::Color(0x00FF00FF), coef);
         Hax::Gui::DrawLine({x, y}, {x, y + height}, {.FillColor = 0x000000FF, .Th = width + 2_px});
         Hax::Gui::DrawLine({x, y + height - height * coef}, {x, y + height}, {.FillColor = lerped, .Th = width});
@@ -515,19 +549,24 @@ namespace Cheat
 
         float x = FLT_MAX;
         float y = FLT_MAX;
-        float x2 = FLT_MIN;
-        float y2 = FLT_MIN;
+        float x2 = -FLT_MAX;
+        float y2 = -FLT_MAX;
+        bool anyInFront = false;
 
         for (const Unity::Vector3& v : screenSpaceCorners)
         {
             if (v.Z <= 0.f)
                 continue;
 
+            anyInFront = true;
             x = Hax::Min(v.X, x);
             y = Hax::Min(v.Y, y);
             x2 = Hax::Max(v.X, x2);
             y2 = Hax::Max(v.Y, y2);
         }
+
+        if (!anyInFront)
+            return Unity::Rect{0.f, 0.f, 0.f, 0.f};
 
         if (y2 - y < 15.f)
             y2 = y + 15.f;
