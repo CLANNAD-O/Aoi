@@ -245,7 +245,14 @@ namespace Hax
         logFile.hMutex = (Handle)::CreateMutexW(NULL, FALSE, NULL);
 
         wchar_t prevName[MAX_PATH];
-        ::StringCchPrintfW(prevName, MAX_PATH, L"prev_%ls", fileName);
+        const Hax::char16* baseName = fileName;
+        for (const Hax::char16* p = fileName; *p != L'\0'; ++p)
+        {
+            if (*p == L'\\' || *p == L'/')
+                baseName = p + 1;
+        }
+        const int dirLen = (int)(baseName - fileName);
+        ::StringCchPrintfW(prevName, MAX_PATH, L"%.*s" L"prev_%ls", dirLen, fileName, baseName);
 
         ::DeleteFileW(prevName);
         ::MoveFileExW(fileName, prevName, MOVEFILE_REPLACE_EXISTING);

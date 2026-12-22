@@ -3,7 +3,6 @@
 #include <src/cheat.h>
 
 #include "menu/menu.h"
-#include "esp/esp.h"
 
 namespace Cheat
 {
@@ -17,11 +16,12 @@ namespace Cheat
         if (IsKeyJustDown(HAX_LINE, G->VkOpenClose))
             ToggleMenuVisibility();
 
-        Hax::Gui::SwitchLayer(L"Background");
-        RenderEsp();
         if (G->MenuVisible && G->DarkenBackground)
-            Hax::Gui::DrawRect(Hax::Vector2(), Hax::Gui::GetViewportSize(), {.FillColor = 0x000000E6});
-        Hax::Gui::RestoreLayer();
+        {
+            Hax::Gui::SwitchLayer(L"Background");
+            Hax::Gui::DrawRect(Hax::Vector2(), Hax::Gui::GetViewportSize(), { .FillColor = 0x000000E6 });
+            Hax::Gui::RestoreLayer();
+        }
 
         if (G->MenuVisible)
         {

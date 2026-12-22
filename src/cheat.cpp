@@ -1,20 +1,75 @@
 #include "pch.h"
 
 #include "cheat.h"
-//#include <third_party/haxsdk/unity/hax_unity_uvm.h>
 
 namespace Cheat
 {
-    extern void HookMonoRuntimeInvoke(); // game_hooks.cpp
-    extern void HookWinProcs(); // win_hooks.cpp
-    extern void HookGraphics(); // graphics_hooks.cpp
-    extern void HookGameFuncs(); // game_hooks.cpp
-    extern void HookPlayerLoop(); // game_hooks.cpp
+    extern bool HookMonoRuntimeInvoke(); // game_hooks.cpp
+    extern bool HookGameFuncs();         // game_hooks.cpp
+    extern bool HookWinProcs();          // win_hooks.cpp
+    extern bool HookGraphics();          // graphics_hooks.cpp
 
     Context* G;
 
     static void SetupConfig(Hax::IniFile& ini);
-    static void WaitForUnityToLoad();
+    static bool WaitForUnityToLoad();
+
+    template <typename Pred>
+    static bool WaitUntil(ULONGLONG timeoutMs, const wchar_t* timeoutError, Pred&& pred)
+    {
+        const ULONGLONG start = ::GetTickCount64();
+        while (!pred())
+        {
+            if (::GetTickCount64() - start >= timeoutMs)
+            {
+                Hax::LogError(G->Logger, L"%ls", timeoutError);
+                return false;
+            }
+            ::Sleep(200);
+        }
+        return true;
+    }
+
+    static void DisableAllHooks()
+    {
+        for (SafetyHookInline* hook : G->ActiveHooks)
+        {
+            if (hook != nullptr)
+                (void)hook->disable();
+        }
+        G->ActiveHooks.Clear();
+    }
+
+    static void ResolveModuleFilePaths(HMODULE module)
+    {
+        wchar_t modulePath[MAX_PATH]{};
+        const DWORD length = ::GetModuleFileNameW(module, modulePath, (DWORD)_countof(modulePath));
+        if (length == 0 || length >= (DWORD)_countof(modulePath))
+            return;
+
+        wchar_t* lastSlash = ::wcsrchr(modulePath, L'\\');
+        if (lastSlash == nullptr)
+            lastSlash = ::wcsrchr(modulePath, L'/');
+        const size_t dirLen = lastSlash != nullptr ? (size_t)(lastSlash - modulePath + 1) : 0;
+
+        struct FileTarget { const Hax::char16* Name; Hax::char16* Buffer; };
+        const FileTarget targets[] =
+        {
+            { L"haxsdk.ini",      G->ConfigPath },
+            { L"haxsdk_logs.txt", G->LogPath },
+        };
+
+        for (const FileTarget& target : targets)
+        {
+            const size_t nameLen = wcslen(target.Name);
+            if (dirLen + nameLen + 1 > MAX_PATH)
+                continue;
+
+            if (dirLen > 0)
+                wmemcpy(target.Buffer, modulePath, dirLen);
+            wcscpy_s(target.Buffer + dirLen, MAX_PATH - dirLen, target.Name);
+        }
+    }
 
     void Initialize(HMODULE hCheatDll)
     {
@@ -28,35 +83,47 @@ namespace Cheat
         G = new Context();
         G->Handle = hCheatDll;
 
-        SetupConfig(G->Config);
-        Hax::InitLogFile(G->Logger, L"haxsdk_logs.txt", G->UseConsole);
+        ResolveModuleFilePaths(hCheatDll);
+        G->Config.FileName = G->ConfigPath;
 
-        WaitForUnityToLoad();
+        SetupConfig(G->Config);
+        Hax::InitLogFile(G->Logger, G->LogPath, G->UseConsole);
+
+        if (!WaitForUnityToLoad())
+        {
+            Hax::LogError(G->Logger, L"Unity initialization failed; disabling mod");
+            DisableAllHooks();
+            return;
+        }
+
         Hax::Unity::Initialize(&G->Logger);
 
-        HookWinProcs();
-
-        HMODULE hDirectX11 = 0;
-        const ULONGLONG start = ::GetTickCount64();
-        do 
-        { 
-            Sleep(200); 
-            hDirectX11 = ::GetModuleHandleW(L"d3d11.dll"); 
-            if (::GetTickCount64() - start >= 60000)
-                Hax::Panic(&G->Logger, L"Timed out waiting for d3d11.dll");
-        } while (hDirectX11 == 0);
-
-        HookGraphics();
-        HookGameFuncs();
-
-        const ULONGLONG playerLoopStart = ::GetTickCount64();
-        while (!G->PlayerLoop.ReadyToHook)
+        if (!HookWinProcs())
         {
-            if (::GetTickCount64() - playerLoopStart >= 60000)
-                Hax::Panic(&G->Logger, L"Timed out waiting for the Unity player loop");
-            ::Sleep(200);
+            Hax::LogError(G->Logger, L"Win hook installation failed; disabling mod");
+            DisableAllHooks();
+            return;
         }
-        HookPlayerLoop();
+
+        if (!WaitUntil(60000, L"Timed out waiting for d3d11.dll; disabling mod", [] { return ::GetModuleHandleW(L"d3d11.dll") != nullptr; }))
+        {
+            DisableAllHooks();
+            return;
+        }
+
+        if (!HookGraphics())
+        {
+            Hax::LogError(G->Logger, L"Graphics hook installation failed; disabling mod");
+            DisableAllHooks();
+            return;
+        }
+
+        if (!HookGameFuncs())
+        {
+            Hax::LogError(G->Logger, L"Game hook installation failed; disabling mod");
+            DisableAllHooks();
+            return;
+        }
     }
 
     template <int Default, int Min, int Max>
@@ -71,88 +138,49 @@ namespace Cheat
 
     static void SetupConfig(Hax::IniFile& ini)
     {
-        Hax::IniAddEntry(ini, "Settings",   "UseConsole",          &G->UseConsole,          Hax::IniFileWrite_Bool, Hax::IniFileRead_Bool);
-        Hax::IniAddEntry(ini, "Settings",   "VkOpenClose",         &G->VkOpenClose,         Hax::IniFileWrite_Int,  IniFileRead_IntClamped<VK_OEM_3, 1, 255>);
-        Hax::IniAddEntry(ini, "Settings",   "Language",            &G->Language,            Hax::IniFileWrite_Int,  IniFileRead_IntClamped<0, 0, Lang_Count - 1>);
-        Hax::IniAddEntry(ini, "Settings",   "DarkenBackground",    &G->DarkenBackground,    Hax::IniFileWrite_Bool, Hax::IniFileRead_Bool);
-
-        Hax::IniAddEntry(ini, "Stats",      "Godmode",             &G->Godmode,             Hax::IniFileWrite_Bool, Hax::IniFileRead_Bool);
-        Hax::IniAddEntry(ini, "Stats",      "InfiniteStamina",     &G->InfStamina,          Hax::IniFileWrite_Bool, Hax::IniFileRead_Bool);
-        Hax::IniAddEntry(ini, "Stats",      "WalkingSpeed",        &G->Accel.Walking,       Hax::IniFileWrite_Int,  IniFileRead_IntClamped<1, 1, 5>);
-        Hax::IniAddEntry(ini, "Stats",      "SprintingSpeed",      &G->Accel.Sprinting,     Hax::IniFileWrite_Int,  IniFileRead_IntClamped<1, 1, 5>);
-        Hax::IniAddEntry(ini, "Stats",      "CrouchingSpeed",      &G->Accel.Crouching,     Hax::IniFileWrite_Int,  IniFileRead_IntClamped<1, 1, 5>);
-        Hax::IniAddEntry(ini, "Stats",      "InfiniteJumps",       &G->InfJumps,            Hax::IniFileWrite_Bool, Hax::IniFileRead_Bool);
-        Hax::IniAddEntry(ini, "Stats",      "NoTumble",            &G->NoTumble,            Hax::IniFileWrite_Bool, Hax::IniFileRead_Bool);
-        Hax::IniAddEntry(ini, "Stats",      "EasyGrab",            &G->EasyGrab,            Hax::IniFileWrite_Bool, Hax::IniFileRead_Bool);
-        Hax::IniAddEntry(ini, "Stats",      "UnlimitedGrabRange",  &G->UnlimGrabRange,      Hax::IniFileWrite_Bool, Hax::IniFileRead_Bool);
-        Hax::IniAddEntry(ini, "Stats",      "NoOverCharge",        &G->NoOvercharge,        Hax::IniFileWrite_Bool, Hax::IniFileRead_Bool);
-        Hax::IniAddEntry(ini, "Stats",      "AutoUseUpgrades",     &G->AutoUseUpgrs,        Hax::IniFileWrite_Bool, Hax::IniFileRead_Bool);
-
-        static constexpr const char* s_Names[(int)(UpgradeType::N)] = 
-        {
-            "CrouchRest", "ExtraJump", "Range", "SprintSpeed", "Stamina", "Strength",
-            "Launch", "Wings", "Health", "PlayersCount", "Climb", "HeadBattery"
-        };
-
-        for (int i = 0; i < (int)UpgradeType::N; ++i)
-            Hax::IniAddEntry(ini, "UpgradeAutoUse", s_Names[i], &G->UpgradesData[i].AutoUse, Hax::IniFileWrite_Bool, Hax::IniFileRead_Bool);
-
-        Hax::IniAddEntry(ini, "Entities",   "NoGrabMaxTime",       &G->NoGrabMaxTime,       Hax::IniFileWrite_Bool, Hax::IniFileRead_Bool);
-        Hax::IniAddEntry(ini, "Entities",   "EnemiesEsp",          &G->EnemiesEsp,          Hax::IniFileWrite_Bool, Hax::IniFileRead_Bool);
-        Hax::IniAddEntry(ini, "Entities",   "PlayersEsp",          &G->PlayersEsp,          Hax::IniFileWrite_Bool, Hax::IniFileRead_Bool);
-        Hax::IniAddEntry(ini, "Entities",   "PlayersChams",        &G->PlayersChams,        Hax::IniFileWrite_Bool, Hax::IniFileRead_Bool);
-
-        Hax::IniAddEntry(ini, "Vision",     "BetterVision",        &G->BetterVision,        Hax::IniFileWrite_Bool, Hax::IniFileRead_Bool);
-        Hax::IniAddEntry(ini, "Vision",     "ThirdPerson",         &G->ThirdPerson,         Hax::IniFileWrite_Bool, Hax::IniFileRead_Bool);
-        Hax::IniAddEntry(ini, "Vision",     "Fov",                 &G->Fov,                 Hax::IniFileWrite_Int,  IniFileRead_IntClamped<60, 60, 140>);
-        Hax::IniAddEntry(ini, "Vision",     "FlashlightIntensity", &G->Flashlight.Intensity,Hax::IniFileWrite_Int,  IniFileRead_IntClamped<10, 10, 20>);
-        Hax::IniAddEntry(ini, "Vision",     "FlashAngle",          &G->Flashlight.Angle,    Hax::IniFileWrite_Int,  IniFileRead_IntClamped<60, 60, 120>);
-        Hax::IniAddEntry(ini, "Vision",     "FlashInCrouch",       &G->Flashlight.InCrouch, Hax::IniFileWrite_Bool, Hax::IniFileRead_Bool);
-        Hax::IniAddEntry(ini, "Vision",     "MaxHeadBattery",      &G->MaxHeadBattery,      Hax::IniFileWrite_Bool, Hax::IniFileRead_Bool);
-
-        Hax::IniAddEntry(ini, "Valuables",  "ValuablesEsp",        &G->ValuablesEsp,        Hax::IniFileWrite_Bool, Hax::IniFileRead_Bool);
-        Hax::IniAddEntry(ini, "Valuables",  "ValuablesEspRange",   &G->ValuablesEspRange,   Hax::IniFileWrite_Int,  IniFileRead_IntClamped<50, 5, 500>);
-        Hax::IniAddEntry(ini, "Valuables",  "ValuablesChams",      &G->ValuablesChams,      Hax::IniFileWrite_Bool, Hax::IniFileRead_Bool);
-        Hax::IniAddEntry(ini, "Valuables",  "NoDamageValuables",   &G->NoDamageValuables,  Hax::IniFileWrite_Bool, Hax::IniFileRead_Bool);
-        Hax::IniAddEntry(ini, "Valuables",  "ExtractionPointsEsp", &G->ExtractionPointsEsp,Hax::IniFileWrite_Bool, Hax::IniFileRead_Bool);
-
-        Hax::IniAddEntry(ini, "Items",      "InfBattery",          &G->InfBattery,          Hax::IniFileWrite_Bool, Hax::IniFileRead_Bool);
-        Hax::IniAddEntry(ini, "Items",      "UseLaser",            &G->UseLaser,            Hax::IniFileWrite_Bool, Hax::IniFileRead_Bool);
-
-        Hax::IniAddEntry(ini, "Misc",       "TruckEsp",            &G->TruckEsp,            Hax::IniFileWrite_Bool, Hax::IniFileRead_Bool);
+        Hax::IniAddEntry(ini, "Settings", "UseConsole",       &G->UseConsole,       Hax::IniFileWrite_Bool, Hax::IniFileRead_Bool);
+        Hax::IniAddEntry(ini, "Settings", "VkOpenClose",      &G->VkOpenClose,      Hax::IniFileWrite_Int,  IniFileRead_IntClamped<VK_OEM_3, 1, 255>);
+        Hax::IniAddEntry(ini, "Settings", "Language",         &G->Language,         Hax::IniFileWrite_Int,  IniFileRead_IntClamped<0, 0, Lang_Count - 1>);
+        Hax::IniAddEntry(ini, "Settings", "DarkenBackground", &G->DarkenBackground, Hax::IniFileWrite_Bool, Hax::IniFileRead_Bool);
 
         Hax::IniLoad(G->Config);
         G->Loc = g_LocDict[G->Language];
     }
 
-    static void WaitForUnityToLoad()
+    static bool WaitForUnityToLoad()
     {
         constexpr ULONGLONG kTimeoutMs = 60000;
-        const ULONGLONG start = ::GetTickCount64();
 
         Hax::Log(G->Logger, L"Waiting for unity virtual machine...");
-        while (!Hax::Unity::GetUvmHandle())
-        {
-            if (::GetTickCount64() - start >= kTimeoutMs)
-                Hax::Panic(&G->Logger, L"Timed out waiting for the Unity virtual machine");
-            ::Sleep(200);
-        }
+        if (!WaitUntil(kTimeoutMs, L"Timed out waiting for the Unity virtual machine", [] { return Hax::Unity::GetUvmHandle() != 0; }))
+            return false;
 
         HANDLE hEvent = ::CreateEvent(0, TRUE, FALSE, nullptr);
-        HAX_PANIC(hEvent != nullptr, &G->Logger, L"%zu", HAX_LINE);
+        if (hEvent == nullptr)
+        {
+            Hax::LogError(G->Logger, L"Failed to create Unity load event");
+            return false;
+        }
 
         G->UnityLoadedEvent = hEvent;
-        HookMonoRuntimeInvoke();
+        if (!HookMonoRuntimeInvoke())
+        {
+            G->UnityLoadedEvent = nullptr;
+            ::CloseHandle(hEvent);
+            return false;
+        }
 
         Hax::Log(G->Logger, L"Waiting for unity...");
         if (::WaitForSingleObject(hEvent, kTimeoutMs) != WAIT_OBJECT_0)
         {
             G->UnityLoadedEvent = nullptr;
             ::CloseHandle(hEvent);
-            Hax::Panic(&G->Logger, L"Timed out waiting for Unity initialization");
+            Hax::LogError(G->Logger, L"Timed out waiting for Unity initialization");
+            return false;
         }
 
         G->UnityLoadedEvent = nullptr;
         ::CloseHandle(hEvent);
+        return true;
     }
 }

@@ -3,7 +3,7 @@ param(
     [ValidateSet('Release', 'Debug')]
     [string] $Configuration = 'Release',
 
-    [ValidateSet('x64', 'Win32', 'x86')]
+    [ValidateSet('x64')]
     [string] $Platform = 'x64',
 
     [ValidateSet('quiet', 'minimal', 'normal', 'detailed', 'diagnostic')]

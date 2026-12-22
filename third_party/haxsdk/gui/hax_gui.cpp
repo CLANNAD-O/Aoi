@@ -2510,6 +2510,12 @@ namespace Hax::Gui
     {
         layer.RenderItems.Clear();
         layer.RenderBatches.Clear();
+        layer.RotationStack.Clear();
+        layer.ClipRectStack.Clear();
+        layer.LayoutStack.Clear();
+        layer.ContainerStack.Clear();
+        layer.SkipCounter = 0;
+        layer.CurrentScrollId = 0;
         layer.CurrentLayout.Bounds = Rect();
         layer.CurrentLayout.CursorPos = Vector2();
         layer.CurrentContainer.Bounds = layer.CurrentClipRect = Rect{{}, g_Context->Viewport.Size};

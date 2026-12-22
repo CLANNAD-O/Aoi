@@ -17,44 +17,93 @@ namespace Cheat
     static BOOL WINAPI      Hooked_GetMessageA(LPMSG lpMsg, HWND  hWnd, UINT  wMsgFilterMin, UINT  wMsgFilterMax);
     static BOOL WINAPI      Hooked_GetMessageW(LPMSG lpMsg, HWND  hWnd, UINT  wMsgFilterMin, UINT  wMsgFilterMax);
     static BOOL             Hooked_TerminateProcess(HANDLE handle, UINT exitCode);
+    static void WINAPI      Hooked_ExitProcess(UINT exitCode);
 
     static void             OpenMenu();
     static void             CloseMenu();
 
-    void Hook(void* ptr, void* detour, SafetyHookInline& out, const char* name)
+    static bool ShouldBlockGameInput()
     {
+        return G->GameInputPrevented && ::GetCurrentThreadId() != G->RenderThreadId;
+    }
+
+    bool Hook(void* ptr, void* detour, SafetyHookInline& out, const char* name)
+    {
+        if (ptr == nullptr)
+        {
+            Hax::LogError(G->Logger, L"Failed to hook %hs: target is null", name);
+            return false;
+        }
+
         auto res = SafetyHookInline::create(ptr, detour, out);
-        HAX_PANIC(!res.has_value(), &G->Logger, L"Failed to hook %hs. Error %d", name, (int)res->type);
+        if (res.has_value())
+        {
+            Hax::LogError(G->Logger, L"Failed to hook %hs. Error %d", name, (int)res->type);
+            return false;
+        }
+
+        G->ActiveHooks.PushBack(&out);
+        return true;
     }
 
-    void HookModuleProc(HMODULE module, const char* procName, void* procHook, SafetyHookInline& out)
+    bool HookModuleProc(HMODULE module, const char* procName, void* procHook, SafetyHookInline& out)
     {
-        void* procPtr = ::GetProcAddress(module, procName);
-        HAX_PANIC(procPtr != nullptr, &G->Logger, L"Proc %hs not found", procName);
+        void* procPtr = module != nullptr ? ::GetProcAddress(module, procName) : nullptr;
+        if (procPtr == nullptr)
+        {
+            Hax::LogError(G->Logger, L"Proc %hs not found", procName);
+            return false;
+        }
 
-        Hook(procPtr, procHook, out, procName);
+        return Hook(procPtr, procHook, out, procName);
     }
 
-    void HookWinProcs()
+    bool HookWinProcs()
     {
+        struct ProcHook
+        {
+            const char* Name;
+            void* Detour;
+            SafetyHookInline* Out;
+        };
+
         G->ToggleMenuMsg = ::RegisterWindowMessageW(L"Nagisa_ToggleMenu");
 
         HMODULE user32 = GetModuleHandleW(L"user32.dll");
-        HookModuleProc(user32, "SetCursor",         Hooked_SetCursor,        G->SetCursorHook);
-        HookModuleProc(user32, "ClipCursor",        Hooked_ClipCursor,       G->ClipCursorHook);
-        HookModuleProc(user32, "GetCursorPos",      Hooked_GetCursorPos,     G->GetCursorPosHook);
-        HookModuleProc(user32, "ShowCursor",        Hooked_ShowCursor,       G->ShowCursorHook);
-        HookModuleProc(user32, "SetCursorPos",      Hooked_SetCursorPos,     G->SetCursorPosHook);
-        HookModuleProc(user32, "GetAsyncKeyState",  Hooked_GetAsyncKeyState, G->GetAsyncKeyStateHook);
-        HookModuleProc(user32, "GetKeyState",       Hooked_GetKeyState,      G->GetKeyStateHook);
-        HookModuleProc(user32, "GetKeyboardState",  Hooked_GetKeyboardState, G->GetKeyboardStateHook);
-        HookModuleProc(user32, "PeekMessageA",      Hooked_PeekMessageA,     G->PeekMessageAHook);
-        HookModuleProc(user32, "PeekMessageW",      Hooked_PeekMessageW,     G->PeekMessageWHook);
-        HookModuleProc(user32, "GetMessageA",       Hooked_GetMessageA,      G->GetMessageAHook);
-        HookModuleProc(user32, "GetMessageW",       Hooked_GetMessageW,      G->GetMessageWHook);
+        const ProcHook user32Hooks[] =
+        {
+            { "SetCursor",        Hooked_SetCursor,        &G->SetCursorHook },
+            { "ClipCursor",       Hooked_ClipCursor,       &G->ClipCursorHook },
+            { "GetCursorPos",     Hooked_GetCursorPos,     &G->GetCursorPosHook },
+            { "ShowCursor",       Hooked_ShowCursor,       &G->ShowCursorHook },
+            { "SetCursorPos",     Hooked_SetCursorPos,     &G->SetCursorPosHook },
+            { "GetAsyncKeyState", Hooked_GetAsyncKeyState, &G->GetAsyncKeyStateHook },
+            { "GetKeyState",      Hooked_GetKeyState,      &G->GetKeyStateHook },
+            { "GetKeyboardState", Hooked_GetKeyboardState, &G->GetKeyboardStateHook },
+            { "PeekMessageA",     Hooked_PeekMessageA,     &G->PeekMessageAHook },
+            { "PeekMessageW",     Hooked_PeekMessageW,     &G->PeekMessageWHook },
+            { "GetMessageA",      Hooked_GetMessageA,      &G->GetMessageAHook },
+            { "GetMessageW",      Hooked_GetMessageW,      &G->GetMessageWHook },
+        };
+        for (const ProcHook& entry : user32Hooks)
+        {
+            if (!HookModuleProc(user32, entry.Name, entry.Detour, *entry.Out))
+                return false;
+        }
 
-        HMODULE kernel32 = GetModuleHandleA("kernel32.dll");
-        HookModuleProc(kernel32, "TerminateProcess", Hooked_TerminateProcess, G->TerminateProcessHook);
+        HMODULE kernel32 = GetModuleHandleW(L"kernel32.dll");
+        const ProcHook kernel32Hooks[] =
+        {
+            { "TerminateProcess", Hooked_TerminateProcess, &G->TerminateProcessHook },
+            { "ExitProcess",      Hooked_ExitProcess,      &G->ExitProcessHook },
+        };
+        for (const ProcHook& entry : kernel32Hooks)
+        {
+            if (!HookModuleProc(kernel32, entry.Name, entry.Detour, *entry.Out))
+                return false;
+        }
+
+        return true;
     }
 
     static HCURSOR WINAPI Hooked_SetCursor(HCURSOR icon)
@@ -83,7 +132,6 @@ namespace Cheat
     {
         if (G->ForceCursorVisible)
         {
-            G->OrigCursorVisible = bShow;
             return bShow ? 1 : -1;
         }
 
@@ -94,10 +142,6 @@ namespace Cheat
     {
         if (G->ForceCursorUnclip)
         {
-            G->OrigClipArea.Reset();
-            if (lpRect)
-                G->OrigClipArea = *lpRect;
-
             lpRect = nullptr;
         }
 
@@ -114,7 +158,7 @@ namespace Cheat
 
     static SHORT WINAPI Hooked_GetAsyncKeyState(int vKey)
     {
-        if (G->GameInputPrevented)
+        if (ShouldBlockGameInput())
             return 0;
 
         return G->GetAsyncKeyStateHook.unsafe_stdcall<SHORT, int>(vKey);
@@ -122,7 +166,7 @@ namespace Cheat
 
     static SHORT WINAPI Hooked_GetKeyState(int vKey)
     {
-        if (G->GameInputPrevented)
+        if (ShouldBlockGameInput())
             return 0;
 
         return G->GetKeyStateHook.unsafe_stdcall<SHORT, int>(vKey);
@@ -132,7 +176,7 @@ namespace Cheat
     {
         BOOL result = G->GetKeyboardStateHook.unsafe_stdcall<BOOL, PBYTE>(lpKeyState);
 
-        if (G->GameInputPrevented && lpKeyState != nullptr)
+        if (ShouldBlockGameInput() && lpKeyState != nullptr)
             memset(lpKeyState, 0, 256);
 
         return result;
@@ -146,7 +190,7 @@ namespace Cheat
         if (Hax::Gui::HandleWndMsg(msg->hwnd, msg->message, msg->wParam, msg->lParam))
             msg->message = WM_NULL;
 
-        if (G->GameInputPrevented)
+        if (ShouldBlockGameInput())
         {
             switch (msg->message)
             {
@@ -230,6 +274,14 @@ namespace Cheat
         if (result && currentProcess)
             Hax::CloseLogFile(G->Logger);
         return result;
+    }
+
+    static void WINAPI Hooked_ExitProcess(UINT exitCode)
+    {
+        Hax::Log(G->Logger, L"Saving ini...");
+        Hax::IniSave(G->Config);
+        Hax::CloseLogFile(G->Logger);
+        G->ExitProcessHook.unsafe_stdcall<void, UINT>(exitCode);
     }
 
     static void OpenMenu()

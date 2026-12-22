@@ -39,9 +39,6 @@
     <ClCompile Include="src\pch.cpp">
       <Filter>Исходные файлы</Filter>
     </ClCompile>
-    <ClCompile Include="src\overlay\menu\tabs\stats_tab.cpp">
-      <Filter>Исходные файлы</Filter>
-    </ClCompile>
     <ClCompile Include="src\hooks\game_hooks.cpp">
       <Filter>Исходные файлы</Filter>
     </ClCompile>
@@ -54,37 +51,13 @@
     <ClCompile Include="src\overlay\menu\menu.cpp">
       <Filter>Исходные файлы</Filter>
     </ClCompile>
-    <ClCompile Include="src\overlay\esp\esp.cpp">
-      <Filter>Исходные файлы</Filter>
-    </ClCompile>
     <ClCompile Include="src\overlay\menu\widgets.cpp">
-      <Filter>Исходные файлы</Filter>
-    </ClCompile>
-    <ClCompile Include="src\overlay\menu\tabs\entities_tab.cpp">
-      <Filter>Исходные файлы</Filter>
-    </ClCompile>
-    <ClCompile Include="src\overlay\menu\tabs\vision_tab.cpp">
-      <Filter>Исходные файлы</Filter>
-    </ClCompile>
-    <ClCompile Include="src\overlay\menu\tabs\valuables_tab.cpp">
-      <Filter>Исходные файлы</Filter>
-    </ClCompile>
-    <ClCompile Include="src\overlay\menu\tabs\items_tab.cpp">
-      <Filter>Исходные файлы</Filter>
-    </ClCompile>
-    <ClCompile Include="src\overlay\menu\tabs\level_tab.cpp">
-      <Filter>Исходные файлы</Filter>
-    </ClCompile>
-    <ClCompile Include="src\overlay\menu\tabs\misc_tab.cpp">
       <Filter>Исходные файлы</Filter>
     </ClCompile>
     <ClCompile Include="src\overlay\menu\tabs\settings_tab.cpp">
       <Filter>Исходные файлы</Filter>
     </ClCompile>
     <ClCompile Include="src\overlay\overlay.cpp">
-      <Filter>Исходные файлы</Filter>
-    </ClCompile>
-    <ClCompile Include="src\overlay\menu\tabs\cosmetic_tabs.cpp">
       <Filter>Исходные файлы</Filter>
     </ClCompile>
     <ClCompile Include="third_party\haxsdk\unity\modules\hax_unity_ai.cpp">
@@ -140,12 +113,6 @@
     <ClInclude Include="src\overlay\menu\localization.h">
       <Filter>Файлы заголовков</Filter>
     </ClInclude>
-    <ClInclude Include="src\game_classes.h">
-      <Filter>Файлы заголовков</Filter>
-    </ClInclude>
-    <ClInclude Include="src\overlay\esp\esp.h">
-      <Filter>Файлы заголовков</Filter>
-    </ClInclude>
     <ClInclude Include="src\overlay\menu\widgets.h">
       <Filter>Файлы заголовков</Filter>
     </ClInclude>
@@ -182,7 +149,6 @@
     <None Include="resources\fonts\NunitoSans_Bold.woff2" />
     <None Include="resources\fonts\NunitoSans_ExtraBold.woff2" />
     <None Include="resources\fonts\NunitoSans_SemiBold.woff2" />
-    <None Include="resources\bundles\haxsdkbundle" />
     <None Include="resources\cursors\beam.cur">
       <Filter>Файлы ресурсов</Filter>
     </None>
@@ -215,49 +181,5 @@
     <ResourceCompile Include="Nagisa.rc">
       <Filter>Файлы ресурсов</Filter>
     </ResourceCompile>
-  </ItemGroup>
-  <ItemGroup>
-    <Image Include="resources\images\Crouch_Rest_Upgrade.png">
-      <Filter>Файлы ресурсов</Filter>
-    </Image>
-    <Image Include="resources\images\Extra_Jump_Upgrade.png">
-      <Filter>Файлы ресурсов</Filter>
-    </Image>
-    <Image Include="resources\images\HealthLarge.png">
-      <Filter>Файлы ресурсов</Filter>
-    </Image>
-    <Image Include="resources\images\HealthMedium.png">
-      <Filter>Файлы ресурсов</Filter>
-    </Image>
-    <Image Include="resources\images\HealthSmall.png">
-      <Filter>Файлы ресурсов</Filter>
-    </Image>
-    <Image Include="resources\images\QMark.png">
-      <Filter>Файлы ресурсов</Filter>
-    </Image>
-    <Image Include="resources\images\Range_Upgrade.png">
-      <Filter>Файлы ресурсов</Filter>
-    </Image>
-    <Image Include="resources\images\Sprint_Speed_Upgrade.png">
-      <Filter>Файлы ресурсов</Filter>
-    </Image>
-    <Image Include="resources\images\Stamina_Upgrade.png">
-      <Filter>Файлы ресурсов</Filter>
-    </Image>
-    <Image Include="resources\images\Strength_Upgrade.png">
-      <Filter>Файлы ресурсов</Filter>
-    </Image>
-    <Image Include="resources\images\Tumble_Launch_Upgrade.png">
-      <Filter>Файлы ресурсов</Filter>
-    </Image>
-    <Image Include="resources\images\Tumble_Wings_Upgrade.png">
-      <Filter>Файлы ресурсов</Filter>
-    </Image>
-    <Image Include="resources\images\Upgrade_Health_Albedo.png">
-      <Filter>Файлы ресурсов</Filter>
-    </Image>
-    <Image Include="resources\images\Upgrade_Map-Player-Count_Albedo.png">
-      <Filter>Файлы ресурсов</Filter>
-    </Image>
   </ItemGroup>
 </Project>

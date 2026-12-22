@@ -12,92 +12,94 @@
   <br>
   <img src="https://img.shields.io/badge/C%2B%2B-23-79a9dc?style=flat-square" alt="C++23">
   <img src="https://img.shields.io/badge/platform-Windows%20x64-8db7df?style=flat-square" alt="Windows x64">
-  <img src="https://img.shields.io/badge/REPO-0.4.4.3-a6c8e8?style=flat-square" alt="REPO 0.4.4.3">
+  <img src="https://img.shields.io/badge/target-Unity%20(Mono)-a6c8e8?style=flat-square" alt="Unity Mono">
   <img src="https://img.shields.io/badge/type-native%20DLL-b8d3eb?style=flat-square" alt="Native DLL">
   <a href="https://github.com/CLANNAD-O/Nagisa/releases"><img src="https://img.shields.io/github/downloads/CLANNAD-O/Nagisa/total?style=flat-square&label=downloads&color=92bce2" alt="Downloads"></a>
 </p>
 
 <p align="center">
-  A lightweight native companion for <strong>REPO</strong>,<br>
-  made by <strong>CLANNAD-O</strong> for quiet experiments among friends.
+  A clean, lightweight native DirectX 11 overlay skeleton for <strong>Unity (Mono)</strong> games,<br>
+  made by <strong>CLANNAD-O</strong> as a minimal starting point for experiments and tools.
 </p>
 
 ---
 
 ## この町について · About
 
-Some tools begin with a grand purpose. This one began with a small wish: make a
-clean, standalone REPO mod that is easy to understand, easy to build, and easy
-to carry with you.
+Some tools begin with a grand purpose. This one began with a small wish: keep a
+clean, standalone native DLL skeleton that is easy to understand, easy to build,
+and easy to extend for your own Unity (Mono) projects.
 
-Nagisa is a native x64 DLL with a DirectX 11 overlay and a compact C++ SDK for
-communicating with the Unity runtime. It is maintained as an independent
-project for learning, experimentation, and private single-player or host
-sessions.
+Nagisa compiles to a single x64 proxy DLL (`dwmapi.dll`) with a custom DirectX 11
+overlay, Win32 input/cursor interception, unified `SafetyHook` inline hooking,
+and a compact C++ SDK for talking to the Unity (Mono) runtime. All game-specific
+features and assets have been stripped out so the repository stays minimal and
+focused.
 
-> The game may change, addresses may move, and features may stop working.
-> Like a familiar town seen in another season, each update can make the view a
-> little different.
-
-## 小さな光 · Features
-
-Each option is a small light in the menu. Use only the ones that make your
-session more enjoyable.
+## 小さな光 · What's Included
 
 | Area | Included |
 | --- | --- |
-| Health | God mode, heal to maximum |
-| Movement | Infinite stamina and jumps, walk/sprint/crouch speed |
-| Grabbing | Strength, range, and overload controls |
-| Upgrades | Automatic or manual upgrade and medkit use |
-| Entities | Enemy spawning, hold-time control, ESP |
-| Players | ESP, chams, tumble, revive/kill, voice chat toggle |
-| Vision | Enhanced vision, third person, FOV, dead-head charge |
-| Flashlight | Intensity, angle, and crawling support |
-| Valuables | ESP, chams, no damage, value controls |
-| World | Collection-point activation, level skip, map filtering |
-| Items | Item spawning, maximum battery, laser sight |
-| Truck | ESP and teleport |
+| Proxy Entry | `dwmapi.dll` export forwarding to the system library (`src/dllmain.cpp`) |
+| Hooking | Unified `SafetyHookInline` setup for Win32, DXGI, and Unity hooks |
+| Graphics | D3D11 `Present` / `ResizeBuffers` overlay pipeline (`src/hooks/graphics_hooks.cpp`) |
+| Input | Cursor visibility/clip locking, message blocking, and clean config save on exit (`src/hooks/win_hooks.cpp`) |
+| Unity Bridge | Mono runtime bootstrap & reflection SDK (`third_party/haxsdk/unity`) |
+| Overlay UI | Custom dark-theme DX11/DirectWrite menu, widgets, fonts, cursors, and EN/RU localization |
+| Settings | Console toggle, menu hotkey, language selector, background dim, persisted to `haxsdk.ini` |
+| Extension Point | Empty `HookGameFuncs()` stub in `src/hooks/game_hooks.cpp` and clean tab registry in `src/overlay/menu/menu.cpp` |
 
-Features marked **host-only** in the menu require a host or single-player
-session.
+## 構造 · Project Layout
 
-## はじまりの場所 · Download
+```text
+src/
+├── cheat.h / cheat.cpp         Core lifecycle, config, logging, polling helpers
+├── dllmain.cpp                 dwmapi.dll proxy exports & startup thread
+├── hooks/
+│   ├── game_hooks.cpp          Mono bootstrap & HookGameFuncs() extension point
+│   ├── graphics_hooks.cpp      D3D11 Present / ResizeBuffers hooks (SafetyHook)
+│   └── win_hooks.cpp           Input, cursor, window message & exit hooks
+└── overlay/
+    ├── overlay.h / overlay.cpp Hotkey toggle, dim layer & menu dispatch
+    └── menu/
+        ├── menu.h / menu.cpp   Window shell, fonts, cursors & tab registration
+        ├── widgets.h / .cpp    Theme colors, panels, toggles, dropdowns, hotkeys
+        ├── localization.h      EN / RU string dictionary
+        └── tabs/
+            ├── tabs.h
+            └── settings_tab.cpp
 
-The latest build is waiting on the
-[Releases](https://github.com/CLANNAD-O/Nagisa/releases) page.
+resources/
+├── cursors/                    Custom menu cursors
+└── fonts/                      Embedded WOFF2 fonts & icon font
 
-| Release | File | Compatible REPO version |
-| --- | --- | --- |
-| `v0.01` | `dwmapi.dll` | `0.4.4.3` |
+third_party/
+├── haxsdk/                     DX11 GUI backend, utilities & Unity (Mono) SDK
+└── safetyhook/                 SafetyHook + Zydis
+```
 
-## 坂道を歩く · Installation
+## はじまりの場所 · Usage
 
-1. Close REPO.
-2. Download `dwmapi.dll` from the latest release.
-3. Place it beside the REPO executable.
-4. Start the game; the overlay will initialize automatically.
-5. Use the configured menu hotkey to open or close the menu.
+1. Close the target Unity (Mono) game.
+2. Place the built `dwmapi.dll` beside the game executable.
+3. Start the game; the overlay will wait for the Unity runtime and initialize automatically.
+4. Use the configured menu hotkey (default: `` ` `` / `VK_OEM_3`) to open or close the menu.
 
-The DLL uses proxy loading through the `dwmapi.dll` filename. A clean game
-installation is recommended. External loaders such as BepInEx or MelonLoader
-may conflict with the hook system.
+External loaders such as BepInEx or MelonLoader may conflict with the hook system.
 
 ## 記憶のかけら · Configuration
 
-The **Settings** tab contains the menu hotkey, language, and feature switches.
-Your choices are saved to `haxsdk.ini` beside the game, ready for the next
-session.
+The **Settings** tab controls the menu hotkey, language, and background dimming.
+Choices are saved to `haxsdk.ini` beside the DLL (along with `haxsdk_logs.txt` for diagnostics).
 
-If you want to return to the beginning, close the game and remove
-`dwmapi.dll` and `haxsdk.ini`.
+To uninstall, close the game and remove `dwmapi.dll`, `haxsdk.ini`, and `haxsdk_logs.txt`.
 
 ## ものづくり · Building
 
 ### Requirements
 
 - Windows 10 or later
-- Visual Studio C++ tools with an x64 MSVC toolset
+- Visual Studio C++ tools with an x64 MSVC toolset (`v143` or newer)
 
 Build Release x64 from PowerShell:
 
@@ -116,14 +118,13 @@ Debug builds are available with `-Configuration Debug`.
 ## 約束 · Responsible use
 
 > [!WARNING]
-> Modifying an online game can affect other players and may violate game or
-> platform rules. Prefer offline play or sessions where every participant has
-> agreed. You are responsible for how you use this project and for any
-> consequences.
+> Injecting into or hooking an online game may violate game or platform rules.
+> Only use this skeleton with software you own, offline environments, or sessions
+> where every participant has agreed. You are responsible for how you use this
+> project and for any consequences.
 
-Nagisa is not affiliated with, endorsed by, or supported by the developers of
-REPO. Please do not use it to disrupt public games or someone else's
-experience.
+Nagisa is maintained as an independent, game-agnostic overlay template. Please
+do not use it to disrupt public games or someone else's experience.
 
 ## 光の向こうへ · License
 

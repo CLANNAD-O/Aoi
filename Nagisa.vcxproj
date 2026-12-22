@@ -106,10 +106,6 @@
       <PrecompiledHeaderFile Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">src/pch.h</PrecompiledHeaderFile>
       <PrecompiledHeaderFile Condition="'$(Configuration)|$(Platform)'=='Release|x64'">src/pch.h</PrecompiledHeaderFile>
     </ClCompile>
-    <ClCompile Include="src\overlay\menu\tabs\cosmetic_tabs.cpp">
-      <PrecompiledHeaderFile Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">src/pch.h</PrecompiledHeaderFile>
-      <PrecompiledHeaderFile Condition="'$(Configuration)|$(Platform)'=='Release|x64'">src/pch.h</PrecompiledHeaderFile>
-    </ClCompile>
     <ClCompile Include="src\overlay\overlay.cpp">
       <PrecompiledHeaderFile Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">src/pch.h</PrecompiledHeaderFile>
       <PrecompiledHeaderFile Condition="'$(Configuration)|$(Platform)'=='Release|x64'">src/pch.h</PrecompiledHeaderFile>
@@ -120,43 +116,11 @@
       <PrecompiledHeaderFile Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">src/pch.h</PrecompiledHeaderFile>
       <PrecompiledHeaderFile Condition="'$(Configuration)|$(Platform)'=='Release|x64'">src/pch.h</PrecompiledHeaderFile>
     </ClCompile>
-    <ClCompile Include="src\overlay\esp\esp.cpp">
-      <PrecompiledHeaderFile Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">src/pch.h</PrecompiledHeaderFile>
-      <PrecompiledHeaderFile Condition="'$(Configuration)|$(Platform)'=='Release|x64'">src/pch.h</PrecompiledHeaderFile>
-    </ClCompile>
     <ClCompile Include="src\overlay\menu\menu.cpp">
       <PrecompiledHeaderFile Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">src/pch.h</PrecompiledHeaderFile>
       <PrecompiledHeaderFile Condition="'$(Configuration)|$(Platform)'=='Release|x64'">src/pch.h</PrecompiledHeaderFile>
     </ClCompile>
-    <ClCompile Include="src\overlay\menu\tabs\entities_tab.cpp">
-      <PrecompiledHeaderFile Condition="'$(Configuration)|$(Platform)'=='Release|x64'">src/pch.h</PrecompiledHeaderFile>
-      <PrecompiledHeaderFile Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">src/pch.h</PrecompiledHeaderFile>
-    </ClCompile>
-    <ClCompile Include="src\overlay\menu\tabs\items_tab.cpp">
-      <PrecompiledHeaderFile Condition="'$(Configuration)|$(Platform)'=='Release|x64'">src/pch.h</PrecompiledHeaderFile>
-      <PrecompiledHeaderFile Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">src/pch.h</PrecompiledHeaderFile>
-    </ClCompile>
-    <ClCompile Include="src\overlay\menu\tabs\level_tab.cpp">
-      <PrecompiledHeaderFile Condition="'$(Configuration)|$(Platform)'=='Release|x64'">src/pch.h</PrecompiledHeaderFile>
-      <PrecompiledHeaderFile Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">src/pch.h</PrecompiledHeaderFile>
-    </ClCompile>
-    <ClCompile Include="src\overlay\menu\tabs\misc_tab.cpp">
-      <PrecompiledHeaderFile Condition="'$(Configuration)|$(Platform)'=='Release|x64'">src/pch.h</PrecompiledHeaderFile>
-      <PrecompiledHeaderFile Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">src/pch.h</PrecompiledHeaderFile>
-    </ClCompile>
     <ClCompile Include="src\overlay\menu\tabs\settings_tab.cpp">
-      <PrecompiledHeaderFile Condition="'$(Configuration)|$(Platform)'=='Release|x64'">src/pch.h</PrecompiledHeaderFile>
-      <PrecompiledHeaderFile Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">src/pch.h</PrecompiledHeaderFile>
-    </ClCompile>
-    <ClCompile Include="src\overlay\menu\tabs\stats_tab.cpp">
-      <PrecompiledHeaderFile Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">src/pch.h</PrecompiledHeaderFile>
-      <PrecompiledHeaderFile Condition="'$(Configuration)|$(Platform)'=='Release|x64'">src/pch.h</PrecompiledHeaderFile>
-    </ClCompile>
-    <ClCompile Include="src\overlay\menu\tabs\valuables_tab.cpp">
-      <PrecompiledHeaderFile Condition="'$(Configuration)|$(Platform)'=='Release|x64'">src/pch.h</PrecompiledHeaderFile>
-      <PrecompiledHeaderFile Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">src/pch.h</PrecompiledHeaderFile>
-    </ClCompile>
-    <ClCompile Include="src\overlay\menu\tabs\vision_tab.cpp">
       <PrecompiledHeaderFile Condition="'$(Configuration)|$(Platform)'=='Release|x64'">src/pch.h</PrecompiledHeaderFile>
       <PrecompiledHeaderFile Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">src/pch.h</PrecompiledHeaderFile>
     </ClCompile>
@@ -217,18 +181,17 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="src\cheat.h" />
-    <ClInclude Include="src\game_classes.h" />
     <ClInclude Include="src\overlay\menu\menu.h" />
     <ClInclude Include="src\overlay\menu\tabs\tabs.h" />
     <ClInclude Include="src\overlay\overlay.h" />
     <ClInclude Include="src\pch.h" />
     <ClInclude Include="src\resource.h" />
-    <ClInclude Include="src\overlay\esp\esp.h" />
     <ClInclude Include="src\overlay\menu\localization.h" />
     <ClInclude Include="src\overlay\menu\widgets.h" />
     <ClInclude Include="third_party\haxsdk\gui\hax_gui.h" />
     <ClInclude Include="third_party\haxsdk\gui\hax_gui_dx11.h" />
     <ClInclude Include="third_party\haxsdk\hax.h" />
+    <ClInclude Include="third_party\haxsdk\hax_guarded.h" />
     <ClInclude Include="third_party\haxsdk\unity\hax_unity.h" />
     <ClInclude Include="third_party\haxsdk\unity\modules\hax_unity_ai.h" />
     <ClInclude Include="third_party\haxsdk\unity\modules\hax_unity_core.h" />
@@ -240,7 +203,6 @@
     <ClInclude Include="third_party\safetyhook\Zydis.h" />
   </ItemGroup>
   <ItemGroup>
-    <None Include="resources\bundles\haxsdkbundle" />
     <None Include="resources\cursors\beam.cur" />
     <None Include="resources\cursors\dgn1.cur" />
     <None Include="resources\cursors\dgn2.cur" />
@@ -257,22 +219,6 @@
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="Nagisa.rc" />
-  </ItemGroup>
-  <ItemGroup>
-    <Image Include="resources\images\Crouch_Rest_Upgrade.png" />
-    <Image Include="resources\images\Extra_Jump_Upgrade.png" />
-    <Image Include="resources\images\HealthLarge.png" />
-    <Image Include="resources\images\HealthMedium.png" />
-    <Image Include="resources\images\HealthSmall.png" />
-    <Image Include="resources\images\QMark.png" />
-    <Image Include="resources\images\Range_Upgrade.png" />
-    <Image Include="resources\images\Sprint_Speed_Upgrade.png" />
-    <Image Include="resources\images\Stamina_Upgrade.png" />
-    <Image Include="resources\images\Strength_Upgrade.png" />
-    <Image Include="resources\images\Tumble_Launch_Upgrade.png" />
-    <Image Include="resources\images\Tumble_Wings_Upgrade.png" />
-    <Image Include="resources\images\Upgrade_Health_Albedo.png" />
-    <Image Include="resources\images\Upgrade_Map-Player-Count_Albedo.png" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
