@@ -1,6 +1,6 @@
 ﻿//{{NO_DEPENDENCIES}}
-// Включаемый файл, созданный в Microsoft Visual C++.
-// Resource definitions for Nagisa.
+// Microsoft Visual C++ generated include file.
+// Resource definitions for Aoi.
 //
 #define IDC_CURSOR1                     101
 #define IDC_CURSOR2                     102

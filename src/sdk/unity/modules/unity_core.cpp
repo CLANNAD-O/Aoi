@@ -1,4 +1,4 @@
-#include "hax_unity_core.h"
+#include "unity_core.h"
 
 namespace Unity
 {
@@ -17,7 +17,7 @@ namespace Unity
     float Vector3::Distance(const Vector3& a, const Vector3& b)
     {
         Vector3 vector(a.X - b.X, a.Y - b.Y, a.Z - b.Z);
-        return Hax::Sqrt(vector.X * vector.X + vector.Y * vector.Y + vector.Z * vector.Z);
+        return Aoi::Sqrt(vector.X * vector.X + vector.Y * vector.Y + vector.Z * vector.Z);
     }
 
     float Vector3::Distance(const Vector3& other)
@@ -28,12 +28,12 @@ namespace Unity
 
     Vector3 Vector3::Min(const Vector3& a, const Vector3& b)
     {
-        return Vector3((Hax::Min)(a.X, b.X), (Hax::Min)(a.Y, b.Y), (Hax::Min)(a.Z, b.Z));
+        return Vector3((Aoi::Min)(a.X, b.X), (Aoi::Min)(a.Y, b.Y), (Aoi::Min)(a.Z, b.Z));
     }
 
     Vector3 Vector3::Max(const Vector3& a, const Vector3& b)
     {
-        return Vector3(Hax::Max(a.X, b.X), Hax::Max(a.Y, b.Y), Hax::Max(a.Z, b.Z));
+        return Vector3(Aoi::Max(a.X, b.X), Aoi::Max(a.Y, b.Y), Aoi::Max(a.Z, b.Z));
     }
 
     Vector3 Vector3::Normalized(const Vector3& v)

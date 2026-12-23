@@ -13,10 +13,10 @@
 #include <initializer_list>
 #include <stdio.h>
 
-#define HAX_ASSERT(expr) _ASSERTE(expr)
-#define HAX_PANIC(expr, logFile, fmt, ...) do { if (!(expr)) Hax::Panic(logFile, fmt, ##__VA_ARGS__); } while (0)
+#define AOI_ASSERT(expr) _ASSERTE(expr)
+#define AOI_PANIC(expr, logFile, fmt, ...) do { if (!(expr)) Aoi::Panic(logFile, fmt, ##__VA_ARGS__); } while (0)
 
-namespace Hax
+namespace Aoi
 {
     using int64 = int64_t;
     using uint64 = uint64_t;
@@ -45,7 +45,7 @@ namespace Hax
     template <TriCo T> constexpr T Lerp(T a, T b, float t) noexcept { return static_cast<T>(a + t * (b - a)); }
     template <TriCo T> constexpr T Abs(T v) noexcept { return v < 0 ? -v : v; }
 
-    inline float Sqrt(float v) noexcept { HAX_ASSERT(v >= 0.f); return ::sqrtf(v); }
+    inline float Sqrt(float v) noexcept { AOI_ASSERT(v >= 0.f); return ::sqrtf(v); }
     inline float Sin(float radians) noexcept { return ::sinf(radians); }
     inline float Cos(float radians) noexcept { return ::cosf(radians); }
 
@@ -128,8 +128,8 @@ namespace Hax
         constexpr bool          Contains(const Vector2& p) const    { return p.X >= Min.X && p.Y >= Min.Y && p.X < Max.X && p.Y < Max.Y; }
         constexpr bool          Contains(const Rect& r) const       { return Contains(r.Min) && Contains(r.Max); }
         constexpr bool          Intersects(const Rect& r) const     { return r.Min.X < Max.X && r.Min.Y < Max.Y && r.Max.X > Min.X && r.Max.Y > Min.Y; }
-        constexpr void          ClipWith(const Rect& o)             { Min = Hax::Max(o.Min, Min); Max = Hax::Min(o.Max, Max); }
-        constexpr Rect          Intersect(const Rect& o) const      { return Rect(Hax::Max(o.Min, Min), Hax::Min(o.Max, Max)); }
+        constexpr void          ClipWith(const Rect& o)             { Min = Aoi::Max(o.Min, Min); Max = Aoi::Min(o.Max, Max); }
+        constexpr Rect          Intersect(const Rect& o) const      { return Rect(Aoi::Max(o.Min, Min), Aoi::Min(o.Max, Max)); }
         constexpr bool          IsInverted() const                  { return Min.X > Max.X || Min.Y > Max.Y; }
 
         constexpr void          Add(const Vector2& p)               { if (Min.X > p.X) Min.X = p.X; if (Min.Y > p.Y) Min.Y = p.Y; if (Max.X < p.X) Max.X = p.X; if (Max.Y < p.Y) Max.Y = p.Y; }
@@ -162,8 +162,8 @@ namespace Hax
         constexpr void          Reset()                             { m_HasValue = false; }
 
         constexpr bool          HasValue() const                    { return m_HasValue; }
-        constexpr T&            Value()                             { HAX_ASSERT(m_HasValue); return m_Value; }
-        constexpr const T&      Value() const                       { HAX_ASSERT(m_HasValue); return m_Value; }
+        constexpr T&            Value()                             { AOI_ASSERT(m_HasValue); return m_Value; }
+        constexpr const T&      Value() const                       { AOI_ASSERT(m_HasValue); return m_Value; }
 
         constexpr T             ValueOr(const T& defaultValue) const{ return m_HasValue ? m_Value : defaultValue; }
 
@@ -210,8 +210,8 @@ namespace Hax
         template<size_t N>      Span(T (&arr)[N]) : m_Data(arr), m_Size(N) {}
         template<typename Cont> Span(Cont& c) : m_Data(c.Data()), m_Size(c.Size()) {}
 
-        const T&                operator[](size_t idx) const        { HAX_ASSERT(idx < m_Size); return m_Data[idx]; }
-        T&                      operator[](size_t idx)              { HAX_ASSERT(idx < m_Size); return m_Data[idx]; }
+        const T&                operator[](size_t idx) const        { AOI_ASSERT(idx < m_Size); return m_Data[idx]; }
+        T&                      operator[](size_t idx)              { AOI_ASSERT(idx < m_Size); return m_Data[idx]; }
 
         const T*                begin() const                       { return m_Data; }
         T*                      begin()                             { return m_Data; }
@@ -247,14 +247,14 @@ namespace Hax
         constexpr size_t            Size() const                                    { return m_Len; }
         constexpr bool              Empty() const                                   { return m_Len == 0; }
 
-        constexpr const T&          operator[](size_t i) const                      { HAX_ASSERT(i < m_Len); return m_Str[i]; }
+        constexpr const T&          operator[](size_t i) const                      { AOI_ASSERT(i < m_Len); return m_Str[i]; }
 
-        constexpr const T&          First() const                                   { HAX_ASSERT(m_Len > 0); return m_Str[0]; }
-        constexpr const T&          Last() const                                    { HAX_ASSERT(m_Len > 0); return m_Str[m_Len - 1]; }
+        constexpr const T&          First() const                                   { AOI_ASSERT(m_Len > 0); return m_Str[0]; }
+        constexpr const T&          Last() const                                    { AOI_ASSERT(m_Len > 0); return m_Str[m_Len - 1]; }
 
         constexpr const T*          Data() const                                    { return m_Str; }
 
-        constexpr StringViewImpl    Substr(size_t pos, size_t n = kSizeMax) const   { HAX_ASSERT(pos <= m_Len); return StringViewImpl(m_Str + pos, Min(n, m_Len - pos)); }
+        constexpr StringViewImpl    Substr(size_t pos, size_t n = kSizeMax) const   { AOI_ASSERT(pos <= m_Len); return StringViewImpl(m_Str + pos, Min(n, m_Len - pos)); }
         constexpr bool              Equals(const StringViewImpl& other) const       { return Compare(other) == 0; }
         constexpr bool              EndsWith(const StringViewImpl& suf) const       { if (m_Len < suf.m_Len) return false; for (size_t i = 0; i < suf.m_Len; ++i) if (m_Str[m_Len - suf.m_Len + i] != suf.m_Str[i]) return false; return true; }
         constexpr bool              StartsWith(const StringViewImpl& suf) const     { if (m_Len < suf.m_Len) return false; for (size_t i = 0; i < suf.m_Len; ++i) if (m_Str[i] != suf.m_Str[i]) return false; return true; }
@@ -397,12 +397,12 @@ namespace Hax
     {
         constexpr               Array() = default;
         constexpr               Array(const T& val) { for (size_t i = 0; i < N; ++i) m_Data[i] = val; }
-        constexpr               Array(std::initializer_list<T> list) { HAX_ASSERT(list.size() <= N); size_t i = 0; for (const auto& item : list) m_Data[i++] = item; for (; i < N; ++i) m_Data[i] = T{}; }
+        constexpr               Array(std::initializer_list<T> list) { AOI_ASSERT(list.size() <= N); size_t i = 0; for (const auto& item : list) m_Data[i++] = item; for (; i < N; ++i) m_Data[i] = T{}; }
 
         constexpr size_t        Size() const { return N; }
 
-        constexpr T&            operator[](size_t index)                { HAX_ASSERT(index < N); return m_Data[index]; }
-        constexpr const T&      operator[](size_t index) const          { HAX_ASSERT(index < N); return m_Data[index]; }
+        constexpr T&            operator[](size_t index)                { AOI_ASSERT(index < N); return m_Data[index]; }
+        constexpr const T&      operator[](size_t index) const          { AOI_ASSERT(index < N); return m_Data[index]; }
 
         constexpr bool          operator==(const Array<T, N>& o) const  { for (size_t i = 0; i < N; ++i) if (m_Data[i] != o.m_Data[i]) return false; return true; }
 
@@ -436,18 +436,18 @@ namespace Hax
         size_t              Size() const                            { return m_Size; }
         size_t              Capacity() const                        { return m_Capacity; }
 
-        T&                  operator[](size_t i)                    { HAX_ASSERT(i >= 0 && i < m_Size); return m_Data[i]; }
-        const T&            operator[](size_t i) const              { HAX_ASSERT(i >= 0 && i < m_Size); return m_Data[i]; }
+        T&                  operator[](size_t i)                    { AOI_ASSERT(i >= 0 && i < m_Size); return m_Data[i]; }
+        const T&            operator[](size_t i) const              { AOI_ASSERT(i >= 0 && i < m_Size); return m_Data[i]; }
 
         T*                  begin()                                 { return m_Data; }
         const T*            begin() const                           { return m_Data; }
         T*                  end()                                   { return m_Data + m_Size; }
         const T*            end() const                             { return m_Data + m_Size; }
 
-        T&                  First()                                 { HAX_ASSERT(m_Size > 0); return m_Data[0]; }
-        const T&            First() const                           { HAX_ASSERT(m_Size > 0); return m_Data[0]; }
-        T&                  Last()                                  { HAX_ASSERT(m_Size > 0); return m_Data[m_Size - 1]; }
-        const T&            Last() const                            { HAX_ASSERT(m_Size > 0); return m_Data[m_Size - 1]; }
+        T&                  First()                                 { AOI_ASSERT(m_Size > 0); return m_Data[0]; }
+        const T&            First() const                           { AOI_ASSERT(m_Size > 0); return m_Data[0]; }
+        T&                  Last()                                  { AOI_ASSERT(m_Size > 0); return m_Data[m_Size - 1]; }
+        const T&            Last() const                            { AOI_ASSERT(m_Size > 0); return m_Data[m_Size - 1]; }
 
         void                EnsureCapacity(size_t desired);
         void                Resize(size_t newSize)                  { EnsureCapacity(newSize); m_Size = newSize; }
@@ -461,7 +461,7 @@ namespace Hax
         T*                  Erase(const T* it, const T* itLast);    
 
         void                PushBack(const T& v)                    { EnsureCapacity(m_Size + 1); m_Data[m_Size++] = v; }
-        void                PopBack()                               { HAX_ASSERT(m_Size > 0); m_Size--; }
+        void                PopBack()                               { AOI_ASSERT(m_Size > 0); m_Size--; }
         void                PushFront(const T& v)                   { if (m_Size == 0) PushBack(v); else Insert(m_Data, v); }
 
         bool                Contains(const T& v) const              { const T* data = m_Data; const T* dataEnd = m_Data + m_Size; while (data < dataEnd) if (*data++ == v) return true; return false; }
@@ -526,8 +526,8 @@ namespace Hax
 
         BasicStringBuilder() = default;
 
-        T&                  operator[](size_t idx)                  { HAX_ASSERT(idx < m_Length); return m_Data[idx]; }
-        const T&            operator[](size_t idx) const            { HAX_ASSERT(idx < m_Length); return m_Data[idx]; }
+        T&                  operator[](size_t idx)                  { AOI_ASSERT(idx < m_Length); return m_Data[idx]; }
+        const T&            operator[](size_t idx) const            { AOI_ASSERT(idx < m_Length); return m_Data[idx]; }
 
         void                Clear()                                 { m_Data[0] = 0; m_Length = 0; }
         bool                Empty() const                           { return m_Length == 0; }
@@ -813,7 +813,7 @@ namespace Hax
     T* Vector<T>::Insert(const T* it, const T& v)     
     { 
         const size_t off = it - m_Data;
-        HAX_ASSERT(off >= 0 && off <= m_Size);
+        AOI_ASSERT(off >= 0 && off <= m_Size);
 
         EnsureCapacity(m_Size + 1);
         if (off < m_Size)
@@ -827,7 +827,7 @@ namespace Hax
     template <TriCo T>
     T* Vector<T>::Insert(size_t off, const T& v) 
     { 
-        HAX_ASSERT(off <= m_Size);
+        AOI_ASSERT(off <= m_Size);
 
         EnsureCapacity(m_Size + 1);
         if (off < m_Size)
@@ -848,7 +848,7 @@ namespace Hax
     template <TriCo T>
     T* Vector<T>::Erase(size_t off)                  
     {
-        HAX_ASSERT(off < m_Size); 
+        AOI_ASSERT(off < m_Size); 
 
         if (off < m_Size - 1)
             memmove(m_Data + off, m_Data + off + 1, (m_Size - off - 1) * sizeof(T));
@@ -862,7 +862,7 @@ namespace Hax
     T* Vector<T>::Erase(const T* it, const T* itLast)
     { 
         const size_t off = it - m_Data;
-        HAX_ASSERT(off >= 0 && off < m_Size && itLast >= it && itLast <= m_Data + m_Size); 
+        AOI_ASSERT(off >= 0 && off < m_Size && itLast >= it && itLast <= m_Data + m_Size); 
 
         const size_t count = itLast - it;
         memmove(m_Data + off, m_Data + off + count, (m_Size - off - count) * sizeof(T));
@@ -879,7 +879,7 @@ namespace Hax
             va_start(args, fmt);
 
             int written = this->VPrintf(m_Data + m_Length, MaxLength - m_Length + 1, fmt, args);
-            HAX_ASSERT(written >= 0);
+            AOI_ASSERT(written >= 0);
 
             va_end(args);
 

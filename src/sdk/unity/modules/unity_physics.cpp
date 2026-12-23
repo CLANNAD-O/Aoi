@@ -1,4 +1,4 @@
-#include "hax_unity_physics.h"
+#include "unity_physics.h"
 
 namespace Unity
 {
@@ -41,7 +41,7 @@ namespace Unity
     Transform RaycastHit::GetTransform()
     {
         static auto s_Method = typeof().GetMethod("get_transform", nullptr, true).Wrap();
-        if (Hax::Unity::IsMono())
+        if (Aoi::Unity::IsMono())
             return s_Method.Call<Transform>(System::Box(*this));
         else
             return s_Method.Call<Transform>(this);

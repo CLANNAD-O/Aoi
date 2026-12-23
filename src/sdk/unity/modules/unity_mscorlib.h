@@ -1,8 +1,8 @@
 #pragma once
 
-#define HAX_UNITY_SRC
-#include "../../hax.h"
-#include "../hax_unity.h"
+#define AOI_UNITY_SRC
+#include "../../core.h"
+#include "../unity.h"
 
 #include <concepts>
 #include <initializer_list>
@@ -10,7 +10,7 @@
 #define THROW_IF_NULL() if (*this == null) System::ThrowHelper::ThrowNullRefException()
 #define THROW_IF_RANGE(i, l, r) if (i < l || i > r) System::ThrowHelper::ThrowArgumentOutOfRangeException()
 #define THROW_IF_GE(i, v) if (i >= v) System::ThrowHelper::ThrowArgumentOutOfRangeException()
-#define HAX_UNITY_ICLASS class __declspec(empty_bases)
+#define AOI_UNITY_ICLASS class __declspec(empty_bases)
 
 inline constexpr std::nullptr_t null = nullptr;
 
@@ -45,13 +45,13 @@ namespace System
     struct EnumRequest;
 
     template <typename T = void>
-    HAX_UNITY_ICLASS Array;
+    AOI_UNITY_ICLASS Array;
 
     template <typename T = void>
-    HAX_UNITY_ICLASS List;
+    AOI_UNITY_ICLASS List;
 
     template <typename TKey = void, typename TValue = void>
-    HAX_UNITY_ICLASS Dictionary;
+    AOI_UNITY_ICLASS Dictionary;
 
     template <typename T>
     concept IsDotNetType = requires { T::typeof; };
@@ -329,8 +329,8 @@ namespace System
     public:
         using Object::Object;
 
-        static String           New(Hax::StringView str);
-        static String           New(Hax::WStringView str);
+        static String           New(Aoi::StringView str);
+        static String           New(Aoi::WStringView str);
 
         static Type             typeof();
 
@@ -341,7 +341,7 @@ namespace System
 
         bool                    operator==(nullptr_t) const     { return m_Ptr == nullptr; }
         bool                    operator==(const String& o) const;
-        bool                    operator==(Hax::WStringView o) const;
+        bool                    operator==(Aoi::WStringView o) const;
 
         const wchar_t*          begin() const                   { THROW_IF_NULL(); return m_UvmString->Chars; }
         const wchar_t*          end() const                     { THROW_IF_NULL(); return &m_UvmString->Chars[m_UvmString->Length]; }
@@ -352,13 +352,13 @@ namespace System
         static String           Empty();
 
         int                     GetLength() const               { THROW_IF_NULL(); return m_UvmString->Length; }
-        bool                    StartsWith(Hax::WStringView prefix) const;
-        bool                    EndsWith(Hax::WStringView postfix) const;
+        bool                    StartsWith(Aoi::WStringView prefix) const;
+        bool                    EndsWith(Aoi::WStringView postfix) const;
         bool                    Contains(const wchar_t* s) const;
         String                  Replace(String s1, String s2) const;
         String                  ToUpper() const;
 
-        Hax::WStringView        ToHaxView() const               { THROW_IF_NULL(); return Hax::WStringView{ m_UvmString->Chars, (size_t)m_UvmString->Length}; }
+        Aoi::WStringView        ToView() const               { THROW_IF_NULL(); return Aoi::WStringView{ m_UvmString->Chars, (size_t)m_UvmString->Length}; }
     };
 
     class Exception : public Object
@@ -409,7 +409,7 @@ namespace System
     };
 
     template <IsDotNetType T>
-    HAX_UNITY_ICLASS Array<T> : public Object, public IEnumerable<T>
+    AOI_UNITY_ICLASS Array<T> : public Object, public IEnumerable<T>
     {
     public:
         using Object::Object;
@@ -461,7 +461,7 @@ namespace System
         static void             ResetIndex() { s_PoolIndex = 0; }
 
     private:
-        inline static Hax::Optional<size_t> s_PoolOffset;
+        inline static Aoi::Optional<size_t> s_PoolOffset;
         inline static size_t s_PoolIndex = 0;
 
         friend Boxed<T> Box<T>(const T& val);
@@ -478,7 +478,7 @@ namespace System
         size_t& poolIndex = Boxed<T>::s_PoolIndex;
 
         Boxed<T> obj = std::bit_cast<Boxed<T>>(Internal::GetBoxedObject(poolOffset + poolIndex));
-        poolIndex = (poolIndex + 1) % HAX_UNITY_BOX_POOL_SIZE;
+        poolIndex = (poolIndex + 1) % AOI_UNITY_BOX_POOL_SIZE;
 
         obj.SetValue(val);
 
@@ -495,7 +495,7 @@ namespace System
         size_t& poolIndex = Boxed<T>::s_PoolIndex;
 
         Boxed<T> obj = std::bit_cast<Boxed<T>>(Internal::GetBoxedObject(poolOffset + poolIndex));
-        poolIndex = (poolIndex + 1) % HAX_UNITY_BOX_POOL_SIZE;
+        poolIndex = (poolIndex + 1) % AOI_UNITY_BOX_POOL_SIZE;
 
         return obj;
     }
@@ -684,7 +684,7 @@ namespace System
     };
 
     template <IsDotNetType T>
-    HAX_UNITY_ICLASS List<T> : public Object, public IEnumerable<T>
+    AOI_UNITY_ICLASS List<T> : public Object, public IEnumerable<T>
     {
         struct Fields 
         { 
@@ -730,7 +730,7 @@ namespace System
     };
 
     template <IsDictParam TKey, IsDictParam TValue>
-    HAX_UNITY_ICLASS Dictionary<TKey, TValue> : public Object, public IEnumerable<KeyValuePair<TKey, TValue>>
+    AOI_UNITY_ICLASS Dictionary<TKey, TValue> : public Object, public IEnumerable<KeyValuePair<TKey, TValue>>
     {
     public:
         using Object::Object;
@@ -896,10 +896,10 @@ namespace System
     template <typename RetT, typename... Args>
     RetT MethodInfoWrapper::Call(Args... args)
     {
-        HAX_ASSERT(Thunk != nullptr);
-        HAX_ASSERT((Flags & MethodAttributes::Abstract) == 0);
+        AOI_ASSERT(Thunk != nullptr);
+        AOI_ASSERT((Flags & MethodAttributes::Abstract) == 0);
 
-        if (Hax::Unity::IsMono())
+        if (Aoi::Unity::IsMono())
         {
             using MonoFunc = MonoAbiRetT<RetT>(*)(decltype(MonoPackArg(args))..., void*);
             MonoFunc thunk = (MonoFunc)Thunk;
@@ -952,10 +952,10 @@ namespace System
     template <typename RetT, typename... Args>
     RetT MethodInfoWrapper::InternalCall(Args... args)
     {
-        HAX_ASSERT(ICall != nullptr);
-        HAX_ASSERT((ImplFlags & 4096) != 0);
+        AOI_ASSERT(ICall != nullptr);
+        AOI_ASSERT((ImplFlags & 4096) != 0);
 
-        if (Hax::Unity::IsMono())
+        if (Aoi::Unity::IsMono())
         {
             using MonoFunc = MonoAbiRetT<RetT>(*)(Args..., void*);
             MonoFunc icall = (MonoFunc)ICall;
@@ -992,7 +992,7 @@ namespace System
         void* uvmMethod = m_UvmReflectionMethod->m_UvmMethod;
 
         if constexpr (sizeof... (args) == 0)
-            HAX_ASSERT(isStatic);
+            AOI_ASSERT(isStatic);
 
         void* ex = nullptr;
 

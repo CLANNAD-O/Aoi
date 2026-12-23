@@ -1,34 +1,51 @@
 #include <pch.h>
 
-#include <cheat.h>
+#include <app.h>
+#include <hooks/input_hooks.h>
+#include <overlay/overlay.h>
 
-#include "menu/menu.h"
-
-namespace Cheat
+namespace Aoi::Overlay
 {
-    static bool IsKeyJustDown(size_t id, Hax::uint8 vk)
+    namespace
     {
-        return (G->KeyListenerId == 0 || G->KeyListenerId == id) && Hax::Gui::IsKeyJustDown(vk);
+        Fonts  g_Fonts{};
+        size_t g_KeyListenerId = 0;
+
+        bool IsKeyJustDown(size_t id, Aoi::uint8 vk)
+        {
+            return (g_KeyListenerId == 0 || g_KeyListenerId == id) && Aoi::Gui::IsKeyJustDown(vk);
+        }
     }
 
-    void RenderOverlay()
+    Fonts& GetFonts()
     {
-        if (G->VkOpenClose != 0 && IsKeyJustDown(HAX_LINE, static_cast<Hax::uint8>(G->VkOpenClose)))
-            ToggleMenuVisibility();
+        return g_Fonts;
+    }
 
-        const bool menuVisible = G->MenuVisible.load(std::memory_order_acquire);
+    size_t& KeyListenerId()
+    {
+        return g_KeyListenerId;
+    }
 
-        if (menuVisible && G->DarkenBackground)
+    void Render()
+    {
+        const auto& settings = App::GetSettings();
+        if (settings.VkOpenClose != 0 && IsKeyJustDown(AOI_LINE, static_cast<Aoi::uint8>(settings.VkOpenClose)))
+            InputHooks::RequestToggleMenu();
+
+        const bool menuVisible = InputHooks::IsMenuVisible();
+
+        if (menuVisible && settings.DarkenBackground)
         {
-            Hax::Gui::SwitchLayer(L"Background");
-            Hax::Gui::DrawRect(Hax::Vector2(), Hax::Gui::GetViewportSize(), { .FillColor = 0x000000E6 });
-            Hax::Gui::RestoreLayer();
+            Aoi::Gui::SwitchLayer(L"Background");
+            Aoi::Gui::DrawRect(Aoi::Vector2(), Aoi::Gui::GetViewportSize(), { .FillColor = 0x000000E6 });
+            Aoi::Gui::RestoreLayer();
         }
 
         if (menuVisible)
         {
-            Hax::Gui::SetMouseIcon(Hax::Gui::MouseIcon_Arrow);
-            RenderMenu();
+            Aoi::Gui::SetMouseIcon(Aoi::Gui::MouseIcon_Arrow);
+            Menu::Render();
         }
     }
 }

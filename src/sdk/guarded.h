@@ -1,9 +1,9 @@
 #pragma once
 
-#include "hax.h"
-#include "unity/hax_unity.h"
+#include "core.h"
+#include "unity/unity.h"
 
-namespace Hax
+namespace Aoi
 {
     // Single managed-exception boundary used by project code instead of ad-hoc try/catch blocks.
     template <typename Fn>

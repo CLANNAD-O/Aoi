@@ -1,10 +1,10 @@
 #pragma once
 
-#include "../hax.h"
+#include "../core.h"
 
-inline constexpr size_t HAX_UNITY_BOX_POOL_SIZE = 4;
+inline constexpr size_t AOI_UNITY_BOX_POOL_SIZE = 4;
 
-namespace Hax::Unity
+namespace Aoi::Unity
 {
     enum class Backend : uint8
     {
@@ -24,13 +24,13 @@ namespace Hax::Unity
     void    DetachThread(Handle hThread);
 }
 
-#ifndef HAX_UNITY_SRC
+#ifndef AOI_UNITY_SRC
 
-#include "modules/hax_unity_mscorlib.h"
-#include "modules/hax_unity_core.h"
-#include "modules/hax_unity_ai.h"
-#include "modules/hax_unity_physics.h"
-#include "modules/hax_unity_physics2d.h"
+#include "modules/unity_mscorlib.h"
+#include "modules/unity_core.h"
+#include "modules/unity_ai.h"
+#include "modules/unity_physics.h"
+#include "modules/unity_physics2d.h"
 
 #define META(a, ns, c)\
 private: inline static System::Type s_Type = System::RequestType(a, ns, c);\
@@ -82,7 +82,7 @@ static inline System::MethodInfoWrapper s_ ## n = System::RequestMethodWrapper(s
 
 #endif
 
-#ifdef HAX_UNITY_INCLUDE_UVM
+#ifdef AOI_UNITY_INCLUDE_UVM
 struct UvmAssembly;
 struct UvmDomain;
 struct UvmField;
@@ -148,9 +148,9 @@ uint32_t uvm_signature_get_param_count(UvmMethodSignature* sig);
 uint32_t uvm_method_get_param_count(UvmMethod* method);
 UvmType* uvm_method_get_param(UvmMethod* method, uint32_t index);
 UvmType* uvm_signature_get_params(UvmMethodSignature* sig, void** iter);
-void uvm_method_signature_str(UvmMethod* method, Hax::StringBuilder<256>& sb);
+void uvm_method_signature_str(UvmMethod* method, Aoi::StringBuilder<256>& sb);
 UvmClass* uvm_class_get_parent(UvmClass* klass);
-UvmMethod* uvm_class_get_method_from_name(UvmClass* klass, Hax::StringView name, Hax::StringView sig);
+UvmMethod* uvm_class_get_method_from_name(UvmClass* klass, Aoi::StringView name, Aoi::StringView sig);
 UvmMethod* uvm_object_get_virtual_method(UvmObject* obj, UvmMethod* method);
 void* uvm_method_get_pointer(UvmMethod* method);
 void* uvm_method_get_unmanaged_thunk(UvmMethod* method);

@@ -5,24 +5,23 @@
 #include <type_traits>
 #include <utility>
 
-#if __has_include("hax.h")
-#include "hax.h"
-#elif __has_include("../hax.h")
-#include "../hax.h"
+#if __has_include("core.h")
+#include "core.h"
+#elif __has_include("../core.h")
+#include "../core.h"
 #else
-#error "hax.h not found"
+#error "core.h not found"
 #endif
 
-#define HAX_LINE (Hax::Hash(__FILE__) ^ (static_cast<size_t>(__LINE__) * 0x9e3779b97f4a7c15ULL))
+#define AOI_LINE (Aoi::Hash(__FILE__) ^ (static_cast<size_t>(__LINE__) * 0x9e3779b97f4a7c15ULL))
 
 inline float operator "" _px(long double val);
 inline float operator "" _px(unsigned long long val);
 
-namespace Hax::Gui
+namespace Aoi::Gui
 {
     using TextureHandle = Handle;
     enum class FontHandle : Handle {};
-    enum class MsdfFontHandle : Handle {};
 
     struct Context;
 
@@ -36,7 +35,7 @@ namespace Hax::Gui
 // [SECTION] COLORS
 //=============================================================================
 
-namespace Hax
+namespace Aoi
 {
     namespace Gui
     {
@@ -139,10 +138,10 @@ namespace Hax
     {
         return Gui::LinearColor
         (
-            Hax::Lerp(a.R, b.R, t),
-            Hax::Lerp(a.G, b.G, t),
-            Hax::Lerp(a.B, b.B, t),
-            Hax::Lerp(a.A, b.A, t)
+            Aoi::Lerp(a.R, b.R, t),
+            Aoi::Lerp(a.G, b.G, t),
+            Aoi::Lerp(a.B, b.B, t),
+            Aoi::Lerp(a.A, b.A, t)
         );
     }
 
@@ -152,7 +151,7 @@ namespace Hax
     }
 }
 
-namespace Hax::Gui
+namespace Aoi::Gui
 {
     enum MouseIcon
     {
@@ -261,15 +260,6 @@ namespace Hax::Gui
         Vector2         UVmax           = { 1.f, 1.f }; 
     };
 
-    struct  MsdfGlyphParams 
-    { 
-        Color           Col             = Color::Black;
-        bool            Outline         = false;
-        Color           OutCol          = Color::Black; 
-        float           Spacing         = 1.f; 
-        float           Weight          = 0.f; 
-    };
-
     struct  GlyphParams     
     { 
         Color           Color           = Color::Black; 
@@ -277,7 +267,6 @@ namespace Hax::Gui
     };
 
     using CircleParams    = EllipseParams;
-    using MsdfTextParams  = MsdfGlyphParams;
     using TextParams      = GlyphParams;
 
     struct StringEditParams 
@@ -379,7 +368,6 @@ namespace Hax::Gui
     void                DrawTriangle(const Vector2& a, const Vector2& b, const Vector2& c, const TriangleParams& params = {});
     void                DrawLine(Vector2 a, Vector2 b, const LineParams& params = {});
     void                DrawImage(TextureHandle hImage, const Vector2& a, const Vector2& b, const ImageParams& params = {});
-    void                DrawString(MsdfFontHandle font, WStringView text, const Vector2& pos, float size, const MsdfTextParams& params = {});
     void                DrawString(FontHandle font, WStringView text, const Vector2& pos, float size, const TextParams& params = {});
 
     bool                StringEdit(size_t id, FontHandle font, wchar_t* buf, size_t bufSize, float textSize, const Rect& bounds, const StringEditParams& params = {});
@@ -433,11 +421,8 @@ namespace Hax::Gui
 
     Span<const uint8>   GetResourceData(Handle resModule, int resId, const char16* resType);
 
-    Vector<MsdfFontHandle> LoadMsdfFonts(Span<const Span<const uint8>> items);
     Vector2             CalcTextSize(FontHandle hFont, WStringView text, float size, float spacing = 1.0);
-    Vector2             CalcTextSize(MsdfFontHandle hFont, WStringView text, float size, float spacing = 1.0);
     float               GetFontLineHeight(FontHandle hFont, float fontH);
-    float               GetFontLineHeight(MsdfFontHandle hFont, float fontH);
     float               GetFontAscent(FontHandle hFont, float fontH);
     float               GetFontCapHeight(FontHandle hFont, float fontH);
     Vector2             GetGlyphSize(FontHandle hFont, char16 sym, float h);
@@ -574,17 +559,18 @@ namespace Hax::Gui
     }
 }
 
-inline float operator "" _px(long double val) { return (float)val * Hax::Gui::G.ScaleFactor; }
-inline float operator "" _px(unsigned long long val) { return (float)val *  Hax::Gui::G.ScaleFactor; }
+inline float operator "" _px(long double val) { return (float)val * Aoi::Gui::G.ScaleFactor; }
+inline float operator "" _px(unsigned long long val) { return (float)val *  Aoi::Gui::G.ScaleFactor; }
 
-#ifdef HAXGUI_INCLUDE_INTERNAL
+#ifdef AOI_GUI_INCLUDE_INTERNAL
 #include <atomic>
 
 struct IDWriteFactory5;
+struct IDWriteFontFace;
 struct IDWriteInMemoryFontFileLoader;
 struct IDWriteBitmapRenderTarget;
 
-namespace Hax::Gui
+namespace Aoi::Gui
 {
     constexpr size_t kInvalidId = 0;
 
@@ -636,12 +622,8 @@ namespace Hax::Gui
     };
 }
 
-namespace Hax::Gui
+namespace Aoi::Gui
 {
-    // Predefine
-
-    struct MsdfFont;
-
     // enums
 
     enum class RenderItemType 
@@ -652,7 +634,6 @@ namespace Hax::Gui
         Triangle = 3,
         Line = 4,
         Image = 5,
-        MsdfGlyph = 6,
         Glyph = 7
     };
 
@@ -776,7 +757,6 @@ namespace Hax::Gui
             struct { Vector2 A; Vector2 B; float Th; } Line;
             struct { Vector2 A; Vector2 B; Vector2 C; float BorderTh; } Triangle;
             struct { Vector2 A; Vector2 B; Vector2 UVmin; Vector2 UVmax; float R; } Image;
-            struct { Vector2 A; Vector2 B; Vector2 UVmin; Vector2 UVmax; float Index; float PxRange; Vector2 AtlasSize; float Weight; float Outline; } MsdfGlyph;
             struct { Vector2 A; Vector2 B; Vector2 UVmin; Vector2 UVmax; } Glyph;
         };
 
@@ -787,14 +767,12 @@ namespace Hax::Gui
 
     struct RenderItemRes
     { 
-        const MsdfFont* Font;
         void* Image;
     };
 
     struct RenderBatch
     {
         Optional<Rect>  ClipRect;
-        const MsdfFont*     Font;
         void*           Texture;
         uint32          InstancesNum;
         uint32          ActionMask = RenderBatchAction_None;
@@ -845,13 +823,7 @@ namespace Hax::Gui
         virtual void DestroyTexture(Texture2D handle) = 0;
     };
 
-    __declspec(align(16)) struct FontConstData
-    {
-        float PxRange;
-        float TexWidth;
-        float TexHeight;
-    };
-    constexpr uint32 kBitmapSize = 1024;
+    constexpr uint32 kBitmapSize = 2048;
     struct Interaction
     {
         size_t FocusedItemId;
@@ -871,7 +843,6 @@ namespace Hax::Gui
     };
 
     struct Font;
-    struct MsdfFont;
 
     struct Context
     {
@@ -892,15 +863,12 @@ namespace Hax::Gui
 
         WndMsgBuffer        WndMsgQueue;
 
-        Vector<MsdfFont*>   MsdfFonts{GeneralAlloc};
         Vector<Font*>       Fonts{GeneralAlloc};
         Vector<Texture2D>   Textures{GeneralAlloc};
 
         HashMap<size_t, IStatePool*>  StatePools{GeneralAlloc};
 
         KeyData             KeysData[256]{};
-
-        Texture2D           AtlasArray;
 
         struct
         {
@@ -912,6 +880,7 @@ namespace Hax::Gui
 
         IDWriteFactory5* DWriteFactory;
         IDWriteInMemoryFontFileLoader* DWriteFontFileLoader;
+        IDWriteFontFace* FallbackFontFace;
 
         Vector<uint8> KeysPressedThisFrame{GeneralAlloc};
         Vector<char16> CharsPressedThisFrame{GeneralAlloc};

@@ -1,8 +1,7 @@
 #pragma once
 
-namespace Cheat
+namespace Aoi::Menu
 {
-    void PrepareMenu();
-    void RenderMenu();
-    void ToggleMenuVisibility();
+    void Prepare();
+    void Render();
 }

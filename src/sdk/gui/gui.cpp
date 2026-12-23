@@ -1,6 +1,6 @@
 
-#define HAXGUI_INCLUDE_INTERNAL
-#include "hax_gui.h"
+#define AOI_GUI_INCLUDE_INTERNAL
+#include "gui.h"
 
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
@@ -14,12 +14,12 @@
 
 using Microsoft::WRL::ComPtr;
 
-namespace Hax::Gui
+namespace Aoi::Gui
 {
     Allocator g_StateAlloc;
 }
 
-namespace Hax::Gui
+namespace Aoi::Gui
 {
     HotData G;
 
@@ -33,34 +33,6 @@ namespace Hax::Gui
             float       LastTimeHeldX, LastTimeHeldY;
             ScrollStyle Style;
         } Scroll;
-    };
-
-    struct MsdfGlyph
-    {
-        uint32 Codepoint;
-        uint32 Image;
-        struct {float L, B, R, T;} PlaneBounds, ImageBounds;
-        Vector2 Advance;
-    };
-
-    struct MsdfFont
-    {
-        HashMap<uint32, MsdfGlyph*> Glyphs;
-
-        float                   Size;
-        float                   DistanceRange;
-        float                   EmSize;
-        float                   Ascender;
-        float                   Descender;
-        float                   LineHeight;
-
-        struct
-        {
-            Span<const uint8>   Data;
-            float               IndexInArray;
-            uint32              Width;
-            uint32              Height;
-        } Atlas;
     };
 
     struct Glyph
@@ -85,352 +57,9 @@ namespace Hax::Gui
         float DesignUnitsPerEm;
     };
 
-    struct MsdfFontDecoder
-    {
-        MsdfFontDecoder(Span<const uint8> data) : m_Binary(data.Data()), m_BinarySize(data.Size()), m_ReadCursor(data.Data()) {}
-
-        MsdfFont* Decode();
-
-        void ReadBytes(uint8* target, size_t nBytes);
-        void ReadString(String* str, size_t nBytes);
-        void AlignCursor();
-
-    private:
-        const uint8* m_Binary;
-        uint64 m_BinarySize;
-
-        const uint8* m_ReadCursor;
-        uint32 m_Checksum = ~0u;
-    };
-
-    static uint32 Crc32Update(uint32 crc, uint8 x)
-    {
-        static const uint32 s_Crc32Table[256] =
-        {
-            0x00000000u, 0x77073096u, 0xee0e612cu, 0x990951bau, 0x076dc419u, 0x706af48fu, 0xe963a535u, 0x9e6495a3u,
-            0x0edb8832u, 0x79dcb8a4u, 0xe0d5e91eu, 0x97d2d988u, 0x09b64c2bu, 0x7eb17cbdu, 0xe7b82d07u, 0x90bf1d91u,
-            0x1db71064u, 0x6ab020f2u, 0xf3b97148u, 0x84be41deu, 0x1adad47du, 0x6ddde4ebu, 0xf4d4b551u, 0x83d385c7u,
-            0x136c9856u, 0x646ba8c0u, 0xfd62f97au, 0x8a65c9ecu, 0x14015c4fu, 0x63066cd9u, 0xfa0f3d63u, 0x8d080df5u,
-            0x3b6e20c8u, 0x4c69105eu, 0xd56041e4u, 0xa2677172u, 0x3c03e4d1u, 0x4b04d447u, 0xd20d85fdu, 0xa50ab56bu,
-            0x35b5a8fau, 0x42b2986cu, 0xdbbbc9d6u, 0xacbcf940u, 0x32d86ce3u, 0x45df5c75u, 0xdcd60dcfu, 0xabd13d59u,
-            0x26d930acu, 0x51de003au, 0xc8d75180u, 0xbfd06116u, 0x21b4f4b5u, 0x56b3c423u, 0xcfba9599u, 0xb8bda50fu,
-            0x2802b89eu, 0x5f058808u, 0xc60cd9b2u, 0xb10be924u, 0x2f6f7c87u, 0x58684c11u, 0xc1611dabu, 0xb6662d3du,
-            0x76dc4190u, 0x01db7106u, 0x98d220bcu, 0xefd5102au, 0x71b18589u, 0x06b6b51fu, 0x9fbfe4a5u, 0xe8b8d433u,
-            0x7807c9a2u, 0x0f00f934u, 0x9609a88eu, 0xe10e9818u, 0x7f6a0dbbu, 0x086d3d2du, 0x91646c97u, 0xe6635c01u,
-            0x6b6b51f4u, 0x1c6c6162u, 0x856530d8u, 0xf262004eu, 0x6c0695edu, 0x1b01a57bu, 0x8208f4c1u, 0xf50fc457u,
-            0x65b0d9c6u, 0x12b7e950u, 0x8bbeb8eau, 0xfcb9887cu, 0x62dd1ddfu, 0x15da2d49u, 0x8cd37cf3u, 0xfbd44c65u,
-            0x4db26158u, 0x3ab551ceu, 0xa3bc0074u, 0xd4bb30e2u, 0x4adfa541u, 0x3dd895d7u, 0xa4d1c46du, 0xd3d6f4fbu,
-            0x4369e96au, 0x346ed9fcu, 0xad678846u, 0xda60b8d0u, 0x44042d73u, 0x33031de5u, 0xaa0a4c5fu, 0xdd0d7cc9u,
-            0x5005713cu, 0x270241aau, 0xbe0b1010u, 0xc90c2086u, 0x5768b525u, 0x206f85b3u, 0xb966d409u, 0xce61e49fu,
-            0x5edef90eu, 0x29d9c998u, 0xb0d09822u, 0xc7d7a8b4u, 0x59b33d17u, 0x2eb40d81u, 0xb7bd5c3bu, 0xc0ba6cadu,
-            0xedb88320u, 0x9abfb3b6u, 0x03b6e20cu, 0x74b1d29au, 0xead54739u, 0x9dd277afu, 0x04db2615u, 0x73dc1683u,
-            0xe3630b12u, 0x94643b84u, 0x0d6d6a3eu, 0x7a6a5aa8u, 0xe40ecf0bu, 0x9309ff9du, 0x0a00ae27u, 0x7d079eb1u,
-            0xf00f9344u, 0x8708a3d2u, 0x1e01f268u, 0x6906c2feu, 0xf762575du, 0x806567cbu, 0x196c3671u, 0x6e6b06e7u,
-            0xfed41b76u, 0x89d32be0u, 0x10da7a5au, 0x67dd4accu, 0xf9b9df6fu, 0x8ebeeff9u, 0x17b7be43u, 0x60b08ed5u,
-            0xd6d6a3e8u, 0xa1d1937eu, 0x38d8c2c4u, 0x4fdff252u, 0xd1bb67f1u, 0xa6bc5767u, 0x3fb506ddu, 0x48b2364bu,
-            0xd80d2bdau, 0xaf0a1b4cu, 0x36034af6u, 0x41047a60u, 0xdf60efc3u, 0xa867df55u, 0x316e8eefu, 0x4669be79u,
-            0xcb61b38cu, 0xbc66831au, 0x256fd2a0u, 0x5268e236u, 0xcc0c7795u, 0xbb0b4703u, 0x220216b9u, 0x5505262fu,
-            0xc5ba3bbeu, 0xb2bd0b28u, 0x2bb45a92u, 0x5cb36a04u, 0xc2d7ffa7u, 0xb5d0cf31u, 0x2cd99e8bu, 0x5bdeae1du,
-            0x9b64c2b0u, 0xec63f226u, 0x756aa39cu, 0x026d930au, 0x9c0906a9u, 0xeb0e363fu, 0x72076785u, 0x05005713u,
-            0x95bf4a82u, 0xe2b87a14u, 0x7bb12baeu, 0x0cb61b38u, 0x92d28e9bu, 0xe5d5be0du, 0x7cdcefb7u, 0x0bdbdf21u,
-            0x86d3d2d4u, 0xf1d4e242u, 0x68ddb3f8u, 0x1fda836eu, 0x81be16cdu, 0xf6b9265bu, 0x6fb077e1u, 0x18b74777u,
-            0x88085ae6u, 0xff0f6a70u, 0x66063bcau, 0x11010b5cu, 0x8f659effu, 0xf862ae69u, 0x616bffd3u, 0x166ccf45u,
-            0xa00ae278u, 0xd70dd2eeu, 0x4e048354u, 0x3903b3c2u, 0xa7672661u, 0xd06016f7u, 0x4969474du, 0x3e6e77dbu,
-            0xaed16a4au, 0xd9d65adcu, 0x40df0b66u, 0x37d83bf0u, 0xa9bcae53u, 0xdebb9ec5u, 0x47b2cf7fu, 0x30b5ffe9u,
-            0xbdbdf21cu, 0xcabac28au, 0x53b39330u, 0x24b4a3a6u, 0xbad03605u, 0xcdd70693u, 0x54de5729u, 0x23d967bfu,
-            0xb3667a2eu, 0xc4614ab8u, 0x5d681b02u, 0x2a6f2b94u, 0xb40bbe37u, 0xc30c8ea1u, 0x5a05df1bu, 0x2d02ef8du,
-        };
-        return s_Crc32Table[uint8(x ^ crc)] ^ crc >> 8;
-    }
     static Glyph& FindOrLoadGlyph(Font& font, char16 sym, float sz);
     static Glyph& FindOrLoadGlyph(Font& font, char16 sym, uint32 sz);
     static float GetKerning(Font& font, char16 sym1, char16 sym2);
-    void MsdfFontDecoder::ReadBytes(uint8* target, size_t nBytes)
-    {
-        HAX_ASSERT(m_ReadCursor + nBytes <= m_Binary + m_BinarySize);
-
-        if (target != nullptr)
-            memcpy(target, m_ReadCursor, nBytes);
-
-        for (uint32 i = 0; i < nBytes; ++i)
-        {
-            m_Checksum = Crc32Update(m_Checksum, *m_ReadCursor);
-            ++m_ReadCursor;
-        }
-    }
-
-    void MsdfFontDecoder::AlignCursor()
-    {
-        size_t nBytesRead = m_ReadCursor - m_Binary;
-        if (nBytesRead % 4 > 0)
-            this->ReadBytes(nullptr, 4 - nBytesRead % 4);
-    }
-
-    void MsdfFontDecoder::ReadString(String* str, size_t nChars)
-    {
-        if (nChars > 0)
-        {
-            if (str != nullptr)
-            {
-                str->Clear();
-                str->Reserve(nChars + 1);
-
-                this->ReadBytes((uint8*)str->Data(), nChars + 1);
-                str->Last() = '\0';
-            }
-            else
-                this->ReadBytes(nullptr, nChars + 1);
-
-            this->AlignCursor();
-        }
-    }
-
-    struct FontHeader
-    {
-        char Tag[16];
-        uint32 MagicNo;
-        uint32 Version;
-        uint32 Flags;
-        uint32 RealType;
-        uint32 Reserved[4];
-
-        uint32 MetadataFormat;
-        uint32 MetadataLength;
-        uint32 VariantCount;
-        uint32 VariantsLength;
-        uint32 ImageCount;
-        uint32 ImagesLength;
-        uint32 AppendixCount;
-        uint32 AppendicesLength;
-        uint32 Reserved2[8];
-    };
-
-    struct FontVariant
-    {
-        struct Metrics
-        {
-            float fontSize;
-            float distanceRange;
-
-            float emSize;
-            float ascender, descender;
-            float lineHeight;
-            float underlineY, underlineThickness;
-
-            float distanceRangeMiddle;
-            float reserved[23];
-        };
-
-        uint32 flags;
-        uint32 weight;
-        uint32 codepointType;
-        uint32 imageType;
-        uint32 fallbackVariant;
-        uint32 fallbackGlyph;
-        uint32 reserved[6];
-        Metrics metrics;
-        uint32 nameLength;
-        uint32 metadataLength;
-        uint32 glyphCount;
-        uint32 kernPairCount;
-    };
-
-    enum Encoding
-    {
-        IMAGE_UNKNOWN_ENCODING = 0,
-        IMAGE_RAW_BINARY = 1,
-        IMAGE_BMP = 4,
-        IMAGE_TIFF = 5,
-        IMAGE_PNG = 8,
-        IMAGE_TGA = 9
-    };
-
-    enum Orientation
-    {
-        ORIENTATION_TOP_DOWN = 1,
-        ORIENTATION_BOTTOM_UP = -1
-    };
-
-    enum PixelFormat
-    {
-        PIXEL_UNKNOWN = 0,
-        PIXEL_BOOLEAN1 = 1,
-        PIXEL_UNSIGNED8 = 8,
-        PIXEL_FLOAT32 = 32
-    };
-
-    enum Type
-    {
-        IMAGE_NONE = 0,
-        IMAGE_SRGB_IMAGE = 1,
-        IMAGE_LINEAR_MASK = 2,
-        IMAGE_MASKED_SRGB_IMAGE = 3,
-        IMAGE_SDF = 4,
-        IMAGE_PSDF = 5,
-        IMAGE_MSDF = 6,
-        IMAGE_MTSDF = 7,
-        IMAGE_MIXED_CONTENT = 255
-    };
-
-    struct ImageHeader
-    {
-        enum Type
-        {
-            IMAGE_NONE = 0,
-            IMAGE_SRGB_IMAGE = 1,
-            IMAGE_LINEAR_MASK = 2,
-            IMAGE_MASKED_SRGB_IMAGE = 3,
-            IMAGE_SDF = 4,
-            IMAGE_PSDF = 5,
-            IMAGE_MSDF = 6,
-            IMAGE_MTSDF = 7,
-            IMAGE_MIXED_CONTENT = 255
-        };
-
-        uint32 flags;
-        uint32 encoding;
-        uint32 width, height;
-        uint32 channels;
-        uint32 pixelFormat;
-        uint32 imageType;
-        uint32 rowLength;
-        int orientation;
-        uint32 childImages;
-        uint32 textureFlags;
-        uint32 reserved[3];
-        uint32 metadataLength;
-        uint32 dataLength;
-    };
-
-    struct AppendixHeader
-    {
-        uint32 metadataLength;
-        uint32 dataLength;
-    };
-
-    struct FontFooter
-    {
-        uint32 salt;
-        uint32 magicNo;
-        uint32 reserved[4];
-        uint32 totalLength;
-        uint32 checksum;
-    };
-
-    enum CodepointType
-    {
-        CP_UNSPECIFIED = 0,
-        CP_UNICODE = 1,
-        CP_INDEXED = 2,
-        CP_ICONOGRAPHIC = 14
-    };
-
-    struct MsdfKernPair
-    {
-        CodepointType Codepoint1, Codepoint2;
-        struct { float h, v; } Advance;
-    };
-
-    MsdfFont* MsdfFontDecoder::Decode()
-    {
-        Context& ctx = *g_Context;
-        MsdfFont* font = New<MsdfFont>(ctx.FontAlloc);
-
-        uint32 variantLen = 0;
-        uint32 imageLen = 0;
-        uint32 appendixLen = 0;
-
-        // Read header
-        {
-            FontHeader header{};
-
-            this->ReadBytes((uint8*)&header, sizeof(header));
-
-            HAX_ASSERT(memcmp(header.Tag, "ARTERY/FONT\0\0\0\0\0", sizeof(header.Tag)) == 0);
-            HAX_ASSERT(header.MagicNo == 0x4d276a5cu);
-            HAX_ASSERT(header.RealType == 0x14u);
-
-            this->ReadString(nullptr, header.MetadataLength);
-
-            HAX_ASSERT(header.VariantCount == 1);
-            HAX_ASSERT(header.ImageCount == 1);
-            HAX_ASSERT(header.AppendixCount == 0);
-
-            variantLen = header.VariantsLength;
-            imageLen = header.ImagesLength;
-            appendixLen = header.AppendicesLength;
-        }
-
-        const uint8* savedPtr = m_ReadCursor;
-
-        // Read variant
-        {
-            FontVariant variant{};
-            this->ReadBytes((uint8*)&variant, sizeof(variant));
-
-            HAX_ASSERT(variant.codepointType == CP_UNICODE);
-            HAX_ASSERT(variant.imageType == IMAGE_MSDF);
-            HAX_ASSERT(variant.kernPairCount == 0);
-
-            font->Size = variant.metrics.fontSize;
-            font->DistanceRange = variant.metrics.distanceRange;
-            font->EmSize = variant.metrics.emSize;
-            font->Ascender = variant.metrics.ascender;
-            font->Descender = variant.metrics.descender;
-            font->LineHeight = variant.metrics.lineHeight;
-
-            this->ReadString(nullptr, variant.nameLength);
-            this->ReadString(nullptr, variant.metadataLength);
-
-            for (uint32 i = 0; i < variant.glyphCount; ++i)
-            {
-                MsdfGlyph* glyph = (MsdfGlyph*)m_ReadCursor;
-                font->Glyphs.Insert(glyph->Codepoint, glyph);
-
-                this->ReadBytes(nullptr, sizeof(MsdfGlyph));
-            }
-
-            this->ReadBytes(nullptr, variant.kernPairCount * sizeof(MsdfKernPair));
-        }
-
-        HAX_ASSERT((m_ReadCursor - savedPtr) == variantLen);
-        savedPtr = m_ReadCursor;
-
-        // Read image
-        {
-            ImageHeader header{};
-            this->ReadBytes((uint8*)&header, sizeof(header));
-
-            HAX_ASSERT(header.encoding == IMAGE_PNG);
-            HAX_ASSERT(header.channels == 3);
-            HAX_ASSERT(header.imageType == IMAGE_MSDF);
-
-            this->ReadString(nullptr, header.metadataLength);
-            font->Atlas.Data = Span(m_ReadCursor, header.dataLength);
-            font->Atlas.Height = header.height;
-            font->Atlas.Width = header.width;
-
-            this->ReadBytes(nullptr, header.dataLength);
-            this->AlignCursor();
-        }
-
-        HAX_ASSERT((m_ReadCursor - savedPtr) == imageLen);
-        savedPtr = m_ReadCursor;
-
-        // Read footer
-        {
-            FontFooter footer{};
-            this->ReadBytes((uint8*)&footer, sizeof(footer) - sizeof(footer.checksum));
-            HAX_ASSERT(footer.magicNo == 0x55ccb363u);
-
-            uint32 checksum = m_Checksum;
-            this->ReadBytes((uint8*)&footer.checksum, sizeof(footer.checksum));
-            HAX_ASSERT(footer.checksum == checksum);
-            HAX_ASSERT((m_ReadCursor - m_Binary) == footer.totalLength);
-        }
-
-        return font;
-    }
 
     static Layer* FindLayerById(size_t id);
     void Initialize(Handle hwnd);
@@ -442,18 +71,16 @@ namespace Hax::Gui
     static void UpdateWheelScroll(size_t id, ContainerState& state, float maxHeight, float maxOffset);
     static bool UpdateMouseIcon();
     static void UpdateKeyboardInputs();
-    static MsdfFont& GetMsdfFontFromHandle(MsdfFontHandle handle);
-    static Vector2 AddMsdfGlyphToLayer(Layer& layer, MsdfFont& font, char16 sym, const Vector2& pos, float size, const MsdfGlyphParams& params);
     static Vector2 AddGlyphToLayer(Layer& layer, Glyph& glyph, const Vector2& pos, float size, const GlyphParams& params = {});
     static FontHandle LoadWoffFont(Span<const uint8> rawData);
 
     Context* g_Context;
     std::atomic<bool> g_Initialized{ false };
-    static Hax::String g_KeyToName[256];
+    static Aoi::String g_KeyToName[256];
 
     void BeginFrame()
     {
-        HAX_ASSERT(g_Context != nullptr && "Context not set");
+        AOI_ASSERT(g_Context != nullptr && "Context not set");
 
         {
             Timer& timer = g_Context->Timer;
@@ -551,10 +178,10 @@ namespace Hax::Gui
     {
         for (Layer* layer : g_Context->Layers)
         {
-            HAX_ASSERT(layer->ContainerStack.Empty() && "Begin / End container mismatch!");
-            HAX_ASSERT(layer->ClipRectStack.Empty() && "Push / Pop cliprect mismatch!");
-            HAX_ASSERT(layer->RotationStack.Empty() && "Begin / End rotation mismatch!");
-            HAX_ASSERT(layer->LayoutStack.Empty() && "Begin / End layout mismatch!");
+            AOI_ASSERT(layer->ContainerStack.Empty() && "Begin / End container mismatch!");
+            AOI_ASSERT(layer->ClipRectStack.Empty() && "Push / Pop cliprect mismatch!");
+            AOI_ASSERT(layer->RotationStack.Empty() && "Begin / End rotation mismatch!");
+            AOI_ASSERT(layer->LayoutStack.Empty() && "Begin / End layout mismatch!");
         }
 
         if (!g_Context->Bitmap.DirtyRect.IsInverted())
@@ -573,19 +200,17 @@ namespace Hax::Gui
 
     void Shutdown()
     {
-        HAX_ASSERT(g_Context != nullptr);
+        AOI_ASSERT(g_Context != nullptr);
         g_Initialized.store(false, std::memory_order_release);
 
         for (auto& p : g_Context->StatePools)                   { Delete(g_StateAlloc, p.Value); }
         for (Layer* layer : g_Context->Layers)                  { Delete(g_Context->GeneralAlloc, layer); }
-        for (MsdfFont* font : g_Context->MsdfFonts)             { Delete(g_Context->FontAlloc, font); }
         for (size_t i = 0; i < g_Context->Fonts.Size(); ++i)    { UnloadFont((FontHandle)i); }
         for (size_t i = 0; i < g_Context->Textures.Size(); ++i) { UnloadImage((TextureHandle)i); }
 
         g_Context->Layers.ClearFree();
         g_Context->LayerStack.ClearFree();
         g_Context->Fonts.ClearFree();
-        g_Context->MsdfFonts.ClearFree();
         g_Context->Textures.ClearFree();
         g_Context->StatePools.ClearFree();
         g_Context->KeysPressedThisFrame.ClearFree();
@@ -593,6 +218,12 @@ namespace Hax::Gui
 
         g_Context->Backend->DestroyTexture(g_Context->Bitmap.Texture);
         Free(g_Context->FontAlloc, g_Context->Bitmap.Pixels);
+
+        if (g_Context->FallbackFontFace != nullptr)
+        {
+            g_Context->FallbackFontFace->Release();
+            g_Context->FallbackFontFace = nullptr;
+        }
 
         g_Context->DWriteFactory->UnregisterFontFileLoader(g_Context->DWriteFontFileLoader);
         g_Context->DWriteFontFileLoader->Release();
@@ -621,19 +252,19 @@ namespace Hax::Gui
 
     void SetLogFile(LogFile* logFile)
     {
-        HAX_ASSERT(g_Context != nullptr);
+        AOI_ASSERT(g_Context != nullptr);
         g_Context->Logger = logFile;
     }
 
     void SetMouseIcon(MouseIcon icon)
     {
-        HAX_ASSERT(g_Context != nullptr);
+        AOI_ASSERT(g_Context != nullptr);
         g_Context->Mouse.Icon = icon;
     }
 
     Handle GetMouseTexture()
     {
-        HAX_ASSERT(g_Context != nullptr);
+        AOI_ASSERT(g_Context != nullptr);
         MouseIcon icon = g_Context->Mouse.PrevIcon;
 
         if (icon == MouseIcon_Default)
@@ -666,37 +297,37 @@ namespace Hax::Gui
 
     bool IsLmbReleased()
     {
-        HAX_ASSERT(g_Context != nullptr);
+        AOI_ASSERT(g_Context != nullptr);
         return !g_Context->Mouse.LmbDown;
     }
 
     bool IsLmbJustReleased()
     {
-        HAX_ASSERT(g_Context != nullptr);
+        AOI_ASSERT(g_Context != nullptr);
         return g_Context->Mouse.IsLmbJustReleased();
     }
 
     bool IsLmbJustPressed()
     {
-        HAX_ASSERT(g_Context != nullptr);
+        AOI_ASSERT(g_Context != nullptr);
         return g_Context->Mouse.IsLmbJustPressed();
     }
 
     bool IsLmbPressed()
     {
-        HAX_ASSERT(g_Context != nullptr);
+        AOI_ASSERT(g_Context != nullptr);
         return g_Context->Mouse.LmbDown;
     }
 
     void SetMouseTexture(MouseIcon icon, Handle tex)
     {
-        HAX_ASSERT(g_Context != nullptr);
+        AOI_ASSERT(g_Context != nullptr);
         g_Context->Mouse.Textures[icon] = tex;
     }
 
     void SetMouseTextureFromRes(MouseIcon icon, Handle hModule, int res)
     {
-        HAX_ASSERT(g_Context != nullptr);
+        AOI_ASSERT(g_Context != nullptr);
         g_Context->Mouse.Textures[icon] = (Handle)::LoadCursor((HMODULE)hModule, MAKEINTRESOURCE(res));
     }
 
@@ -745,14 +376,14 @@ namespace Hax::Gui
 
     void CreateLayer(WStringView name, int zOrder)
     {
-        HAX_ASSERT(g_Context != nullptr);
+        AOI_ASSERT(g_Context != nullptr);
 
         size_t id = Hash(name);
 
         for (Layer* layer : g_Context->Layers)
         {
-            HAX_ASSERT(layer->Id != id && "Layer name already occupied");
-            HAX_ASSERT(layer->ZOrder != zOrder && "Layer zorder already occupied");
+            AOI_ASSERT(layer->Id != id && "Layer name already occupied");
+            AOI_ASSERT(layer->ZOrder != zOrder && "Layer zorder already occupied");
         }
 
         Layer* newLayer = New<Layer>(g_Context->GeneralAlloc);
@@ -768,12 +399,12 @@ namespace Hax::Gui
 
     void SwitchLayer(WStringView name)
     {
-        HAX_ASSERT(g_Context != nullptr);
+        AOI_ASSERT(g_Context != nullptr);
 
         size_t id = Hash(name);
         Layer* layer = FindLayerById(id);
 
-        HAX_ASSERT(layer != nullptr && "Layer not found");
+        AOI_ASSERT(layer != nullptr && "Layer not found");
 
         g_Context->LayerStack.PushBack(g_Context->CurrentLayer);
         g_Context->CurrentLayer = layer;
@@ -781,7 +412,7 @@ namespace Hax::Gui
 
     void RestoreLayer()
     {
-        HAX_ASSERT(!g_Context->LayerStack.Empty() && "Layer stack empty");
+        AOI_ASSERT(!g_Context->LayerStack.Empty() && "Layer stack empty");
 
         g_Context->CurrentLayer = g_Context->LayerStack.Last();
         g_Context->LayerStack.PopBack();
@@ -789,7 +420,7 @@ namespace Hax::Gui
 
     static Layer& GetCurrentLayer()
     {
-        HAX_ASSERT(g_Context != nullptr);
+        AOI_ASSERT(g_Context != nullptr);
         return *g_Context->CurrentLayer;
     }
 
@@ -979,29 +610,6 @@ namespace Hax::Gui
         return resultPos;
     }
 
-    void DrawString(MsdfFontHandle hFont, WStringView text, const Vector2& pos, float size, const MsdfTextParams& params)
-    {
-        Layer& currentLayer = GetCurrentLayer();
-
-        if (size < 1.f || IsDrawingSkipped())
-            return;
-
-        MsdfFont& font = GetMsdfFontFromHandle(hFont);
-
-        Vector2 glyphPos = Trunc(pos);
-        for (char16 wc : text)
-        {
-            if (wc == '\n')
-            {
-                glyphPos.X = pos.X;
-                glyphPos.Y += font.LineHeight * size;
-                continue;
-            }
-
-            glyphPos = AddMsdfGlyphToLayer(currentLayer, font, wc, glyphPos, size, params);
-        }
-    }
-
     void DrawString(FontHandle hFont, WStringView text, const Vector2& pos, float size, const TextParams& params)
     {
         Layer& currentLayer = GetCurrentLayer();
@@ -1035,7 +643,7 @@ namespace Hax::Gui
 
     bool StringEdit(size_t id, FontHandle hFont, wchar_t* buf, size_t bufSize, float fontH, const Rect& bounds, const StringEditParams& params)
     {
-        HAX_ASSERT(g_Context != nullptr);
+        AOI_ASSERT(g_Context != nullptr);
 
         if (fontH < 1.f)
             return false;
@@ -1168,15 +776,15 @@ namespace Hax::Gui
 
     void PushSkipDrawing()
     {
-        HAX_ASSERT(g_Context != nullptr);
+        AOI_ASSERT(g_Context != nullptr);
         g_Context->CurrentLayer->SkipCounter++;
     }
 
     void PopSkipDrawing(uint32 count)
     {
-        HAX_ASSERT(g_Context != nullptr);
+        AOI_ASSERT(g_Context != nullptr);
         int& counter = g_Context->CurrentLayer->SkipCounter;
-        HAX_ASSERT(counter > 0 && "Begin / End skip mismatch");
+        AOI_ASSERT(counter > 0 && "Begin / End skip mismatch");
         counter--;
     }
 
@@ -1202,7 +810,7 @@ namespace Hax::Gui
     {
         Layer& currentLayer = GetCurrentLayer();
 
-        HAX_ASSERT(!currentLayer.RotationStack.Empty() && "Begin / End rotation mismatch!");
+        AOI_ASSERT(!currentLayer.RotationStack.Empty() && "Begin / End rotation mismatch!");
         currentLayer.CurrentRotation = currentLayer.RotationStack.Last();
         currentLayer.RotationStack.PopBack();
     }
@@ -1219,7 +827,7 @@ namespace Hax::Gui
     {
         Layer& currentLayer = GetCurrentLayer();
 
-        HAX_ASSERT(!currentLayer.ClipRectStack.Empty()); 
+        AOI_ASSERT(!currentLayer.ClipRectStack.Empty()); 
         currentLayer.CurrentClipRect = currentLayer.ClipRectStack.Last(); 
         currentLayer.ClipRectStack.PopBack();
     }
@@ -1240,8 +848,8 @@ namespace Hax::Gui
         Layer& currentLayer = GetCurrentLayer();
         Layout& currentLayout = currentLayer.CurrentLayout;
 
-        HAX_ASSERT(currentLayout.Type == type);
-        HAX_ASSERT(!currentLayer.LayoutStack.Empty() && "Begin / End layout mismatch!");
+        AOI_ASSERT(currentLayout.Type == type);
+        AOI_ASSERT(!currentLayer.LayoutStack.Empty() && "Begin / End layout mismatch!");
 
         const Vector2 size = currentLayout.Bounds.GetSize();
 
@@ -1298,7 +906,7 @@ namespace Hax::Gui
     void SetCursorPos(const Vector2& pos)
     {
         Layout& layout = GetCurrentLayer().CurrentLayout;
-        HAX_ASSERT(layout.IsRoot() && "SetCursorPos must be used in root layers");
+        AOI_ASSERT(layout.IsRoot() && "SetCursorPos must be used in root layers");
         layout.CursorPos = pos;
     }
 
@@ -1379,7 +987,7 @@ namespace Hax::Gui
 
         if (flags > ContainerFlag_Clip)
         {
-            HAX_ASSERT(id > 0);
+            AOI_ASSERT(id > 0);
             auto& state = GetState<ContainerState>(id);
             state.Scroll.Style = params.Style;
 
@@ -1462,7 +1070,7 @@ namespace Hax::Gui
         Layout& currentLayout = currentLayer.CurrentLayout;
         Container& currentContainer = currentLayer.CurrentContainer;
 
-        HAX_ASSERT(currentLayout.Type == LayoutType::Container);
+        AOI_ASSERT(currentLayout.Type == LayoutType::Container);
 
         ContainerState* state = nullptr;
         if (currentContainer.RequiresState())
@@ -1631,13 +1239,13 @@ namespace Hax::Gui
     Span<const uint8> GetResourceData(Handle resModule, int resId, const char16* resType)
     {
         HRSRC resInfo = ::FindResource((HMODULE)resModule, MAKEINTRESOURCE(resId), resType);
-        HAX_ASSERT(resInfo);
+        AOI_ASSERT(resInfo);
 
         HGLOBAL resMem = ::LoadResource((HMODULE)resModule, resInfo);
-        HAX_ASSERT(resMem);
+        AOI_ASSERT(resMem);
 
         const uint8* resData = (uint8*)::LockResource(resMem);
-        HAX_ASSERT(resData);
+        AOI_ASSERT(resData);
 
         DWORD resDataSize = ::SizeofResource((HMODULE)resModule, resInfo);
         return Span(resData, resDataSize);
@@ -1645,7 +1253,7 @@ namespace Hax::Gui
 
     Vector2 CalcTextSize(FontHandle hFont, WStringView text, float size, float spacing)
     {
-        HAX_ASSERT(g_Context != nullptr);
+        AOI_ASSERT(g_Context != nullptr);
 
         Font& font = *g_Context->Fonts[(size_t)hFont];
         size = Round(size);
@@ -1682,39 +1290,9 @@ namespace Hax::Gui
         return textSize;
     }
 
-    Vector2 CalcTextSize(MsdfFontHandle hFont, WStringView text, float size, float spacing)
-    {
-        MsdfFont& font = GetMsdfFontFromHandle(hFont);
-
-        Vector2 textSize{0.f, font.LineHeight * size};
-
-        float curLineWidth = 0.f;
-
-        for (char16 wc : text)
-        {
-            if (wc == '\n')
-            {
-                textSize.X = Max(textSize.X, curLineWidth);
-                textSize.Y += font.LineHeight * size;
-                curLineWidth = 0.f;
-                continue;
-            }
-
-            MsdfGlyph* const* it = font.Glyphs.Get(wc);
-            if (it == nullptr)
-                continue;
-
-            MsdfGlyph* glyph = *it;
-            curLineWidth += glyph->Advance.X * size * spacing;
-        }
-
-        textSize.X = Max(textSize.X, curLineWidth);
-        return textSize;
-    }
-
     Vector2 GetGlyphSize(FontHandle hFont, char16 sym, float h)
     {
-        HAX_ASSERT(g_Context != nullptr);
+        AOI_ASSERT(g_Context != nullptr);
 
         Font& font = *g_Context->Fonts[(size_t)hFont];
         h = Round(h);
@@ -1725,7 +1303,7 @@ namespace Hax::Gui
 
     FontMetrics GetFontMetrics(FontHandle hFont, float fontH)
     {
-        HAX_ASSERT(g_Context != nullptr);
+        AOI_ASSERT(g_Context != nullptr);
 
         Font& font = *g_Context->Fonts[(size_t)hFont];
         fontH = Round(fontH);
@@ -1741,7 +1319,7 @@ namespace Hax::Gui
 
     float GetFontLineHeight(FontHandle hFont, float fontH)
     {
-        HAX_ASSERT(g_Context != nullptr);
+        AOI_ASSERT(g_Context != nullptr);
 
         Font& font = *g_Context->Fonts[(size_t)hFont];
         return font.LineHeight * fontH;
@@ -1749,7 +1327,7 @@ namespace Hax::Gui
 
     float GetFontAscent(FontHandle hFont, float fontH)
     {
-        HAX_ASSERT(g_Context != nullptr);
+        AOI_ASSERT(g_Context != nullptr);
 
         Font& font = *g_Context->Fonts[(size_t)hFont];
         return font.Ascent * fontH;
@@ -1757,20 +1335,15 @@ namespace Hax::Gui
 
     float GetFontCapHeight(FontHandle hFont, float fontH)
     {
-        HAX_ASSERT(g_Context != nullptr);
+        AOI_ASSERT(g_Context != nullptr);
 
         Font& font = *g_Context->Fonts[(size_t)hFont];
         return font.CapHeight * fontH;
     }
 
-    float GetFontLineHeight(MsdfFontHandle hFont, float fontH)
-    {
-        return GetMsdfFontFromHandle(hFont).LineHeight * fontH;
-    }
-
     FontHandle LoadFont(Span<const uint8> rawData)
     {
-        HAX_ASSERT(g_Context != nullptr);
+        AOI_ASSERT(g_Context != nullptr);
         IDWriteFactory5* factory = g_Context->DWriteFactory;
         IDWriteInMemoryFontFileLoader* loader = g_Context->DWriteFontFileLoader;
 
@@ -1780,12 +1353,12 @@ namespace Hax::Gui
 
         ComPtr<IDWriteFontFile> pFontFile = nullptr;
         HRESULT res = loader->CreateInMemoryFontFileReference(factory, rawData.Data(), (UINT32)rawData.Size(), nullptr, &pFontFile);
-        HAX_ASSERT(SUCCEEDED(res));
+        AOI_ASSERT(SUCCEEDED(res));
         
         IDWriteFontFile* files[] = {pFontFile.Get()};
         IDWriteFontFace* pFontFace = nullptr;
         res = factory->CreateFontFace(DWRITE_FONT_FACE_TYPE_UNKNOWN, 1, files, 0, DWRITE_FONT_SIMULATIONS_NONE, &pFontFace);
-        HAX_ASSERT(SUCCEEDED(res));
+        AOI_ASSERT(SUCCEEDED(res));
 
         DWRITE_FONT_METRICS metrics;
         pFontFace->GetMetrics(&metrics);
@@ -1821,31 +1394,31 @@ namespace Hax::Gui
 
     static FontHandle LoadWoffFont(Span<const uint8> rawData)
     {
-        HAX_ASSERT(g_Context != nullptr);
+        AOI_ASSERT(g_Context != nullptr);
         IDWriteFactory5* factory = g_Context->DWriteFactory;
 
         DWRITE_CONTAINER_TYPE containerType = factory->AnalyzeContainerType(rawData.Data(), (UINT32)rawData.Size());
         ComPtr<IDWriteFontFile> pFontFile = nullptr;
 
-        HAX_ASSERT(containerType == DWRITE_CONTAINER_TYPE_WOFF || containerType == DWRITE_CONTAINER_TYPE_WOFF2);
+        AOI_ASSERT(containerType == DWRITE_CONTAINER_TYPE_WOFF || containerType == DWRITE_CONTAINER_TYPE_WOFF2);
         
         ComPtr<IDWriteFontFileStream> unpackedStream = nullptr;
         HRESULT res = factory->UnpackFontFile(containerType, rawData.Data(), (UINT32)rawData.Size(), &unpackedStream);
-        HAX_ASSERT(SUCCEEDED(res));
+        AOI_ASSERT(SUCCEEDED(res));
 
         WoffLoader* loader = New<WoffLoader>(g_Context->FontAlloc, unpackedStream.Get());
         res = factory->RegisterFontFileLoader(loader);
-        HAX_ASSERT(SUCCEEDED(res));
+        AOI_ASSERT(SUCCEEDED(res));
 
         ComPtr<IDWriteFontFile> fontFile = nullptr;
         res = factory->CreateCustomFontFileReference(loader, sizeof(void*), loader, &fontFile);
-        HAX_ASSERT(SUCCEEDED(res));
+        AOI_ASSERT(SUCCEEDED(res));
         factory->UnregisterFontFileLoader(loader);
 
         IDWriteFontFace3* pFontFace = nullptr;
         IDWriteFontFile* files[] = {fontFile.Get()};
         res = factory->CreateFontFace(DWRITE_FONT_FACE_TYPE_TRUETYPE, 1, files, 0, DWRITE_FONT_SIMULATIONS_NONE, (IDWriteFontFace**)&pFontFace);
-        HAX_ASSERT(SUCCEEDED(res));
+        AOI_ASSERT(SUCCEEDED(res));
 
         DWRITE_FONT_METRICS metrics;
         pFontFace->GetMetrics(&metrics);
@@ -1870,12 +1443,12 @@ namespace Hax::Gui
 
         IDWriteFontCollection* pCollection = nullptr;
         HRESULT res = factory->GetSystemFontCollection(&pCollection);
-        HAX_ASSERT(SUCCEEDED(res));
+        AOI_ASSERT(SUCCEEDED(res));
 
         uint32 index = 0;
         BOOL exists = 0;
         pCollection->FindFamilyName(fontFamilyName, &index, &exists);
-        HAX_ASSERT(exists);
+        AOI_ASSERT(exists);
 
         IDWriteFontFamily* pFamily = nullptr;
         pCollection->GetFontFamily(index, &pFamily);
@@ -1900,7 +1473,9 @@ namespace Hax::Gui
         newFont->FontFace = pFontFace;
         newFont->Ascent = (float)metrics.ascent * invEm;
         newFont->Descent = (float)metrics.descent * invEm;
+        newFont->CapHeight = (float)metrics.capHeight * invEm;
         newFont->LineHeight = (float)(metrics.ascent + metrics.descent + metrics.lineGap) * invEm;
+        newFont->DesignUnitsPerEm = (float)metrics.designUnitsPerEm;
 
         pFont->Release();
         pFamily->Release();
@@ -1912,7 +1487,7 @@ namespace Hax::Gui
 
     void UnloadFont(FontHandle hFont)
     {
-        HAX_ASSERT(g_Context != nullptr);
+        AOI_ASSERT(g_Context != nullptr);
 
         if (Font*& font = g_Context->Fonts[(size_t)hFont])
         {
@@ -1954,8 +1529,19 @@ namespace Hax::Gui
 
         IDWriteFontFace* face = font.FontFace;
         uint32 codePoint = (uint32)sym;
-        uint16 glyphIndex;
+        uint16 glyphIndex = 0;
         face->GetGlyphIndices(&codePoint, 1, &glyphIndex);
+
+        if (glyphIndex == 0 && g_Context->FallbackFontFace != nullptr)
+        {
+            uint16 fallbackIndex = 0;
+            g_Context->FallbackFontFace->GetGlyphIndices(&codePoint, 1, &fallbackIndex);
+            if (fallbackIndex != 0)
+            {
+                face = g_Context->FallbackFontFace;
+                glyphIndex = fallbackIndex;
+            }
+        }
 
         DWRITE_GLYPH_RUN run{};
         run.fontFace = face;
@@ -1981,37 +1567,47 @@ namespace Hax::Gui
 
         factory2->Release();
 
-        RECT rect;
+        RECT rect{};
         analysis->GetAlphaTextureBounds(DWRITE_TEXTURE_ALIASED_1x1, &rect);
 
-        uint32 w = rect.right - rect.left;
-        uint32 h = rect.bottom - rect.top;
+        uint32 w = (uint32)Max(0L, rect.right - rect.left);
+        uint32 h = (uint32)Max(0L, rect.bottom - rect.top);
         auto& atlas = g_Context->Bitmap;
 
+        bool atlasSpaceOk = true;
         if (w > 0 && h > 0)
         {
-            if (atlas.CurX + w + 1 >= kBitmapSize) 
+            if (atlas.CurX + w + 1 >= kBitmapSize)
             {
                 atlas.CurX = 1;
                 atlas.CurY += atlas.LineH + 1;
                 atlas.LineH = 0;
             }
 
-            uint32 bufferSize = w * h;
-            uint8* alphaBuffer = (uint8*)Alloc(g_Context->FontAlloc, bufferSize);
-            memset(alphaBuffer, 0, bufferSize);
+            if (atlas.CurY + h + 1 >= kBitmapSize || atlas.CurX + w + 1 >= kBitmapSize)
+            {
+                atlasSpaceOk = false;
+                w = 0;
+                h = 0;
+            }
+            else
+            {
+                uint32 bufferSize = w * h;
+                uint8* alphaBuffer = (uint8*)Alloc(g_Context->FontAlloc, bufferSize);
+                memset(alphaBuffer, 0, bufferSize);
 
-            analysis->CreateAlphaTexture(DWRITE_TEXTURE_ALIASED_1x1, &rect, alphaBuffer, bufferSize);
+                analysis->CreateAlphaTexture(DWRITE_TEXTURE_ALIASED_1x1, &rect, alphaBuffer, bufferSize);
 
-            for (uint32 y = 0; y < h; ++y)
-                for (uint32 x = 0; x < w; ++x)
-                    atlas.Pixels[(atlas.CurY + y) * kBitmapSize + (atlas.CurX + x)] = g_Context->GammaLUT[alphaBuffer[y * w + x]];
-            Free(g_Context->FontAlloc, alphaBuffer);
+                for (uint32 y = 0; y < h; ++y)
+                    for (uint32 x = 0; x < w; ++x)
+                        atlas.Pixels[(atlas.CurY + y) * kBitmapSize + (atlas.CurX + x)] = g_Context->GammaLUT[alphaBuffer[y * w + x]];
+                Free(g_Context->FontAlloc, alphaBuffer);
 
-            atlas.DirtyRect.MinX = Min(atlas.DirtyRect.MinX, atlas.CurX);
-            atlas.DirtyRect.MinY = Min(atlas.DirtyRect.MinY, atlas.CurY);
-            atlas.DirtyRect.MaxX = Max(atlas.DirtyRect.MaxX, atlas.CurX + w);
-            atlas.DirtyRect.MaxY = Max(atlas.DirtyRect.MaxY, atlas.CurY + h);
+                atlas.DirtyRect.MinX = Min(atlas.DirtyRect.MinX, atlas.CurX);
+                atlas.DirtyRect.MinY = Min(atlas.DirtyRect.MinY, atlas.CurY);
+                atlas.DirtyRect.MaxX = Max(atlas.DirtyRect.MaxX, atlas.CurX + w);
+                atlas.DirtyRect.MaxY = Max(atlas.DirtyRect.MaxY, atlas.CurY + h);
+            }
         }
 
         DWRITE_FONT_METRICS fontMetrics;
@@ -2037,12 +1633,20 @@ namespace Hax::Gui
         glyph.OffX = (float)rect.left;
         glyph.OffY = Round((font.Ascent * (float)size)) + (float)rect.top;
 
-        float invSize = 1.0f / (float)kBitmapSize;
-        glyph.UV0 = { (atlas.CurX + 0.5f) * invSize, (atlas.CurY + 0.5f) * invSize };
-        glyph.UV1 = { (atlas.CurX + w - 0.5f) * invSize, (atlas.CurY + h - 0.5f) * invSize };
+        if (atlasSpaceOk && w > 0 && h > 0)
+        {
+            float invSize = 1.0f / (float)kBitmapSize;
+            glyph.UV0 = { (atlas.CurX + 0.5f) * invSize, (atlas.CurY + 0.5f) * invSize };
+            glyph.UV1 = { (atlas.CurX + w - 0.5f) * invSize, (atlas.CurY + h - 0.5f) * invSize };
 
-        atlas.CurX += w + 1;
-        atlas.LineH = Max(atlas.LineH, h);
+            atlas.CurX += w + 1;
+            atlas.LineH = Max(atlas.LineH, h);
+        }
+        else
+        {
+            glyph.UV0 = {};
+            glyph.UV1 = {};
+        }
         glyph.Baked = true;
 
         analysis->Release();
@@ -2057,7 +1661,7 @@ namespace Hax::Gui
 
     void BakeGlyphsInRange(FontHandle hFont, char16 from, char16 to, uint32 size)
     {
-        HAX_ASSERT(g_Context != nullptr);
+        AOI_ASSERT(g_Context != nullptr);
 
         Font& font = *g_Context->Fonts[(size_t)hFont];
 
@@ -2074,28 +1678,28 @@ namespace Hax::Gui
     {
         ComPtr<IWICImagingFactory> pFactory;
         HRESULT hr = CoCreateInstance(CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&pFactory));
-        HAX_ASSERT(SUCCEEDED(hr) && "Failed to create WIC Factory");
+        AOI_ASSERT(SUCCEEDED(hr) && "Failed to create WIC Factory");
 
         ComPtr<IWICStream> pWICStream;
         hr = pFactory->CreateStream(&pWICStream);
-        HAX_ASSERT(SUCCEEDED(hr));
+        AOI_ASSERT(SUCCEEDED(hr));
 
         hr = pWICStream->InitializeFromMemory(const_cast<BYTE*>(rawImage.Data()), (DWORD)rawImage.Size());
-        HAX_ASSERT(SUCCEEDED(hr) && "Invalid image data in memory");
+        AOI_ASSERT(SUCCEEDED(hr) && "Invalid image data in memory");
 
         ComPtr<IWICBitmapDecoder> pDecoder;
         hr = pFactory->CreateDecoderFromStream(pWICStream.Get(), NULL, WICDecodeMetadataCacheOnLoad, &pDecoder);
-        HAX_ASSERT(SUCCEEDED(hr) && "Failed to decode image");
+        AOI_ASSERT(SUCCEEDED(hr) && "Failed to decode image");
 
         ComPtr<IWICBitmapFrameDecode> pFrame;
         hr = pDecoder->GetFrame(0, &pFrame);
-        HAX_ASSERT(SUCCEEDED(hr));
+        AOI_ASSERT(SUCCEEDED(hr));
 
         pFrame->GetSize(&outW, &outH);
 
         ComPtr<IWICFormatConverter> pConverter;
         hr = pFactory->CreateFormatConverter(&pConverter);
-        HAX_ASSERT(SUCCEEDED(hr));
+        AOI_ASSERT(SUCCEEDED(hr));
 
         hr = pConverter->Initialize
         (
@@ -2105,16 +1709,16 @@ namespace Hax::Gui
             NULL, 0.0f,
             WICBitmapPaletteTypeCustom
         );
-        HAX_ASSERT(SUCCEEDED(hr));
+        AOI_ASSERT(SUCCEEDED(hr));
 
         outPixels.Resize(outW * outH * 4);
         hr = pConverter->CopyPixels(NULL, outW * 4, (UINT)outPixels.Size(), outPixels.Data());
-        HAX_ASSERT(SUCCEEDED(hr));
+        AOI_ASSERT(SUCCEEDED(hr));
     }
 
     TextureHandle LoadImageFromMemory(Span<const uint8> data)
     {
-        HAX_ASSERT(g_Context != nullptr);
+        AOI_ASSERT(g_Context != nullptr);
 
         uint32 w, h;
         Vector<uint8> pixels;
@@ -2128,7 +1732,7 @@ namespace Hax::Gui
 
     Vector2 GetImageSize(TextureHandle hImage)
     {
-        HAX_ASSERT(g_Context != nullptr);
+        AOI_ASSERT(g_Context != nullptr);
 
         Texture2D texture = g_Context->Textures[(size_t)hImage];
         return {(float)texture.Width, (float)texture.Height};
@@ -2136,7 +1740,7 @@ namespace Hax::Gui
 
     void UnloadImage(TextureHandle hImage)
     {
-        HAX_ASSERT(g_Context != nullptr);
+        AOI_ASSERT(g_Context != nullptr);
         g_Context->Backend->DestroyTexture(g_Context->Textures[(size_t)hImage]);
     }
 
@@ -2189,7 +1793,7 @@ namespace Hax::Gui
 
     const Vector<uint8>& GetJustPressedKeys()
     {
-        HAX_ASSERT(g_Context != nullptr);
+        AOI_ASSERT(g_Context != nullptr);
         return g_Context->KeysPressedThisFrame;
     }
 
@@ -2212,7 +1816,7 @@ namespace Hax::Gui
     }
 }
 
-namespace Hax::Gui
+namespace Aoi::Gui
 {
     LinearColor LinearColor::Brighten(float factor) const
     {
@@ -2227,50 +1831,46 @@ namespace Hax::Gui
     }
 }
 
-namespace Hax::Gui
-{ 
-    static Vector2 AddMsdfGlyphToLayer(Layer& layer, MsdfFont& font, char16 sym, const Vector2& pos, float size, const MsdfGlyphParams& params)
-    {
-        auto it = font.Glyphs.Get(sym);
-        if (it == nullptr)
-            return pos;
-
-        MsdfGlyph* glyph = *it;
-
-        Vector2 atlasSize = {(float)g_Context->AtlasArray.Width, (float)g_Context->AtlasArray.Height};
-
-        Vector2 uvPos1 = Vector2(glyph->ImageBounds.L, font.Atlas.Height - glyph->ImageBounds.T) / atlasSize;
-        Vector2 uvPos2 = Vector2(glyph->ImageBounds.R, font.Atlas.Height - glyph->ImageBounds.B) / atlasSize;
-
-        float scale = size;
-        Vector2 baseLine{pos.X, pos.Y + font.Ascender * size};
-        Vector2 posTL = baseLine + Vector2(glyph->PlaneBounds.L, -glyph->PlaneBounds.T) * scale;
-        Vector2 posBR = baseLine + Vector2(glyph->PlaneBounds.R, -glyph->PlaneBounds.B) * scale;
-
-        RenderItem item{};
-        item.Type = RenderItemType::MsdfGlyph;
-        item.Sin = layer.CurrentRotation.Sin;
-        item.Cos = layer.CurrentRotation.Cos;
-        item.Color1 = params.Col;
-        item.Color2 = params.OutCol;
-        item.MsdfGlyph.A = posTL;
-        item.MsdfGlyph.B = posBR;
-        item.MsdfGlyph.UVmin = uvPos1;
-        item.MsdfGlyph.UVmax = uvPos2;
-        item.MsdfGlyph.Index = font.Atlas.IndexInArray;
-        item.MsdfGlyph.PxRange = font.DistanceRange;
-        item.MsdfGlyph.AtlasSize = {(float)font.Atlas.Width, (float)font.Atlas.Height};
-        item.MsdfGlyph.Weight = params.Weight;
-        item.MsdfGlyph.Outline = params.Outline ? 1.f : 0.f;
-
-        AddRenderItemToLayer(layer, item);
-
-        return pos + glyph->Advance * scale * params.Spacing;
-    }
-}
-
-namespace Hax::Gui
+namespace Aoi::Gui
 {
+    static IDWriteFontFace* InitFallbackFontFace(IDWriteFactory5* factory)
+    {
+        static const wchar_t* kFallbackFamilies[] =
+        {
+            L"Microsoft YaHei UI",
+            L"Microsoft YaHei",
+            L"Yu Gothic UI",
+            L"Malgun Gothic",
+            L"Segoe UI"
+        };
+
+        ComPtr<IDWriteFontCollection> collection;
+        if (FAILED(factory->GetSystemFontCollection(&collection)) || collection == nullptr)
+            return nullptr;
+
+        for (const wchar_t* familyName : kFallbackFamilies)
+        {
+            UINT32 index = 0;
+            BOOL exists = FALSE;
+            if (FAILED(collection->FindFamilyName(familyName, &index, &exists)) || !exists)
+                continue;
+
+            ComPtr<IDWriteFontFamily> family;
+            if (FAILED(collection->GetFontFamily(index, &family)) || family == nullptr)
+                continue;
+
+            ComPtr<IDWriteFont> font;
+            if (FAILED(family->GetFirstMatchingFont(DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, &font)) || font == nullptr)
+                continue;
+
+            IDWriteFontFace* face = nullptr;
+            if (SUCCEEDED(font->CreateFontFace(&face)) && face != nullptr)
+                return face;
+        }
+
+        return nullptr;
+    }
+
     static void GenerateGammaLUT(uint8_t* table, float gamma, float contrast)
     {
         for (int i = 0; i < 256; ++i) 
@@ -2288,7 +1888,7 @@ namespace Hax::Gui
 
     void Initialize(Handle hwnd)
     {        
-        HAX_ASSERT(g_Context != nullptr && "Not initialized");
+        AOI_ASSERT(g_Context != nullptr && "Not initialized");
         Context& ctx = *g_Context;
 
         // Timer
@@ -2322,12 +1922,12 @@ namespace Hax::Gui
         // DirectWrite
         {
             HRESULT res = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory5), (IUnknown**)&ctx.DWriteFactory);
-            HAX_ASSERT(SUCCEEDED(res));
+            AOI_ASSERT(SUCCEEDED(res));
 
             {
                 IDWriteRenderingParams* params = nullptr;
                 res = ctx.DWriteFactory->CreateRenderingParams(&params);
-                HAX_ASSERT(SUCCEEDED(res));
+                AOI_ASSERT(SUCCEEDED(res));
 
                 //ctx.Gamma = params->GetGamma();
                 //ctx.Contrast = params->GetEnhancedContrast();
@@ -2339,10 +1939,12 @@ namespace Hax::Gui
             }
 
             res = ctx.DWriteFactory->CreateInMemoryFontFileLoader(&ctx.DWriteFontFileLoader);
-            HAX_ASSERT(SUCCEEDED(res));
+            AOI_ASSERT(SUCCEEDED(res));
 
             res = ctx.DWriteFactory->RegisterFontFileLoader(ctx.DWriteFontFileLoader);
-            HAX_ASSERT(SUCCEEDED(res));
+            AOI_ASSERT(SUCCEEDED(res));
+
+            ctx.FallbackFontFace = InitFallbackFontFace(ctx.DWriteFactory);
         }
 
         InitKeyNames();
@@ -2380,7 +1982,7 @@ namespace Hax::Gui
 
     InterRes Interact(size_t id, const Rect& bounds)
     {
-        HAX_ASSERT(g_Context != nullptr);
+        AOI_ASSERT(g_Context != nullptr);
         Context& ctx = *g_Context;
 
         if (id == kInvalidId)
@@ -2413,7 +2015,7 @@ namespace Hax::Gui
 
     bool IsItemPressedRepeat(size_t id, float delay, float interval)
     {
-        HAX_ASSERT(g_Context != nullptr);
+        AOI_ASSERT(g_Context != nullptr);
 
         if (!IsItemPressed(id))
             return false;
@@ -2545,7 +2147,7 @@ namespace Hax::Gui
 
     static void UpdateWheelScroll(size_t id, ContainerState& state, float maxHeight, float maxOffset)
     {
-        HAX_ASSERT(g_Context != nullptr);
+        AOI_ASSERT(g_Context != nullptr);
         Context& ctx = *g_Context;
 
         auto& scroll = state.Scroll;
@@ -2578,7 +2180,7 @@ namespace Hax::Gui
 
     static void UpdateKeyboardInputs()
     {
-        HAX_ASSERT(g_Context != nullptr);
+        AOI_ASSERT(g_Context != nullptr);
         Context& ctx = *g_Context;
 
         for (uint32 vk = 0; vk < 256; ++vk)
@@ -2588,63 +2190,4 @@ namespace Hax::Gui
             downDuration = ctx.KeysData[vk].Down ? (downDuration < 0.f ? 0.f : (downDuration + GetDeltaTime())) : -1.f;
         }
     }
-
-    Vector<MsdfFontHandle> LoadMsdfFonts(Span<const Span<const uint8>> arfonts)
-    {
-        HAX_ASSERT(g_Context != nullptr);
-
-        static bool s_Called;
-        HAX_ASSERT(s_Called == false);
-
-        uint32 maxWidth = 0, maxHeight = 0;
-
-        Vector<MsdfFontHandle> result;
-        result.Reserve(arfonts.Size());
-
-        for (size_t i = 0; i < arfonts.Size(); ++i)
-        {
-            MsdfFont* font = MsdfFontDecoder(arfonts[i]).Decode();
-            g_Context->MsdfFonts.PushBack(font);
-
-            maxWidth = Max(maxWidth, font->Atlas.Width);
-            maxHeight = Max(maxHeight, font->Atlas.Height);
-
-            MsdfFontHandle handle = (MsdfFontHandle)(g_Context->MsdfFonts.Size() - 1);
-            result.PushBack(handle);
-        }
-
-        Texture2D array = g_Context->Backend->CreateTexture(TextureFormat::R8G8B8A8_UNorm, nullptr, maxWidth, maxHeight, (int)arfonts.Size());
-
-        for (uint32 i = 0; i < arfonts.Size(); ++i)
-        {
-            MsdfFont* font = g_Context->MsdfFonts[i];
-            font->Atlas.IndexInArray = (float)(int)i;
-
-            uint32 w, h;
-            Vector<uint8> pixels;
-            ConvertImageToBytes(font->Atlas.Data, pixels, w, h);
-            HAX_ASSERT(w == font->Atlas.Width && h == font->Atlas.Height);
-
-            RectU region = {0, 0, w, h};
-            g_Context->Backend->UpdateTextureRegion(array, region, pixels.Data(), font->Atlas.Width * 4, i);
-        }
-
-        g_Context->AtlasArray = array;
-        s_Called = true;
-
-        return result;
-    }
-
-    static MsdfFont& GetMsdfFontFromHandle(MsdfFontHandle handle)
-    {
-        MsdfFont* font = g_Context->MsdfFonts[(size_t)handle];
-        HAX_ASSERT(font != nullptr);
-        return *font;
-    }
-
-    /*void LoadRange(FontHandle hFont, Pair<uint32, uint32> range, size_t fontH)
-    {
-        for (uint32 i = range.First; i < range.Second; ++i)
-            FindOrLoadGlyph(hFont, i, fontH);
-    }*/
 }

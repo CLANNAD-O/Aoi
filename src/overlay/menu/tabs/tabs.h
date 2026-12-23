@@ -1,6 +1,6 @@
 #pragma once
 
-namespace Cheat
+namespace Aoi::Menu
 {
     void DrawSettingsTab();
 }

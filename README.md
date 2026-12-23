@@ -1,12 +1,12 @@
-<h1 align="center">Nagisa</h1>
+<h1 align="center">Aoi</h1>
 
 <p align="center">
-  <strong>ひかりの欠片を、ひとつ。</strong><br>
-  <sub>Beyond the quiet hillside, a small light waits to be found.</sub>
+  <strong>蒼のひとひらを、静かに。</strong><br>
+  <sub>A quiet blue layer floating gently above the frame.</sub>
 </p>
 
 <p align="center">
-  <a href="https://github.com/CLANNAD-O/Nagisa/blob/master/LICENSE.txt"><img src="https://img.shields.io/github/license/CLANNAD-O/Nagisa?style=flat-square&color=a6c8e8" alt="License"></a>
+  <a href="LICENSE.txt"><img src="https://img.shields.io/badge/license-MIT-a6c8e8?style=flat-square" alt="License"></a>
   <img src="https://img.shields.io/badge/C%2B%2B-23-79a9dc?style=flat-square" alt="C++23">
   <img src="https://img.shields.io/badge/platform-Windows%20x64-8db7df?style=flat-square" alt="Windows x64">
   <img src="https://img.shields.io/badge/target-Unity%20(Mono%20%2F%20IL2CPP)-a6c8e8?style=flat-square" alt="Unity Mono / IL2CPP">
@@ -20,75 +20,74 @@
 
 ---
 
-## この町について · About
+## About
 
-Some tools begin with a grand purpose. This one began with a small wish: keep a
-clean, standalone native DLL skeleton that is easy to understand, easy to build,
-and easy to extend for your own Unity (Mono / IL2CPP) projects.
+Aoi compiles to a single x64 proxy DLL (`dwmapi.dll`) with a custom DirectX 11
+overlay, Win32 input/cursor interception, unified `SafetyHook` inline hooking
+(fetched via CMake `FetchContent`), and a compact internal C++ SDK that
+automatically adapts at runtime to both **Mono** and **IL2CPP** Unity runtimes.
+All game-specific features and assets have been stripped out so the repository
+stays minimal and focused.
 
-Nagisa compiles to a single x64 proxy DLL (`dwmapi.dll`) with a custom DirectX 11
-overlay, Win32 input/cursor interception, unified `SafetyHook` inline hooking,
-and a compact C++ SDK that automatically adapts at runtime to both **Mono** and
-**IL2CPP** Unity runtimes. All game-specific features and assets have been stripped
-out so the repository stays minimal and focused.
-
-## 小さな光 · What's Included
+## What's Included
 
 | Area | Included |
 | --- | --- |
 | Proxy Entry | `dwmapi.dll` export forwarding to the system library (`src/dllmain.cpp`) |
-| Hooking | Unified `SafetyHookInline` setup for Win32, DXGI, and Unity hooks |
-| Graphics | D3D11 `Present` / `ResizeBuffers` overlay pipeline (`src/hooks/graphics_hooks.cpp`) |
-| Input | Cursor visibility/clip locking, message blocking, and clean config save on exit (`src/hooks/win_hooks.cpp`) |
+| Hooking | Centralized `Aoi::Hooks` manager built on upstream `SafetyHook` (`src/hooks/hook_manager.*`) |
+| Graphics | D3D11 `Present` / `ResizeBuffers` overlay pipeline with multi-swapchain isolation (`src/hooks/graphics_hooks.*`) |
+| Input | Cursor visibility/clip locking, message blocking, and clean config save on exit (`src/hooks/input_hooks.*`) |
 | Unity Bridge | Runtime auto-detected Mono & IL2CPP bootstrap and reflection SDK (`src/sdk/unity`) |
-| Overlay UI | Custom dark-theme DX11/DirectWrite menu, widgets, fonts, cursors, and EN/RU localization |
-| Settings | Menu hotkey, language selector, and background dim in UI (plus `UseConsole` in `haxsdk.ini`) |
-| Extension Point | Empty `HookGameFuncs()` stub in `src/hooks/game_hooks.cpp` and clean tab registry in `src/overlay/menu/menu.cpp` |
+| Overlay UI | Custom dark-theme DX11/DirectWrite menu with CJK system font fallback, cursors, and EN / 简体中文 / RU localization |
+| Settings | Menu hotkey, language selector, and background dim in UI (plus `UseConsole` in `aoi.ini`) |
+| Extension Point | Empty `InstallGameHooks()` stub in `src/hooks/game_hooks.cpp` and clean tab registry in `src/overlay/menu/menu.cpp` |
 
-## 構造 · Project Layout
+## Project Layout
 
 ```text
 CMakeLists.txt                  CMake build & FetchContent (SafetyHook + Zydis)
+Aoi.rc                          Version info, embedded fonts & cursor resources
 src/
-├── cheat.h / cheat.cpp         Core lifecycle, config, logging, polling helpers
+├── app.h / app.cpp             Lifecycle orchestrator, config & logging
 ├── dllmain.cpp                 dwmapi.dll proxy exports & startup thread
 ├── hooks/
-│   ├── game_hooks.cpp          Mono / IL2CPP bootstrap & HookGameFuncs() extension point
-│   ├── graphics_hooks.cpp      D3D11 Present / ResizeBuffers hooks (SafetyHook)
-│   └── win_hooks.cpp           Input, cursor, window message & exit hooks
+│   ├── hook_manager.h / .cpp   Centralized SafetyHookInline install/disable registry
+│   ├── game_hooks.h / .cpp     Mono / IL2CPP bootstrap & InstallGameHooks() extension point
+│   ├── graphics_hooks.h / .cpp D3D11 Present / ResizeBuffers hooks
+│   └── input_hooks.h / .cpp    Input, cursor, window message & exit hooks
 ├── overlay/
-│   ├── overlay.h / overlay.cpp Hotkey toggle, dim layer & menu dispatch
+│   ├── overlay.h / .cpp        Hotkey toggle, dim layer, fonts & menu dispatch
 │   └── menu/
-│       ├── menu.h / menu.cpp   Window shell, fonts, cursors & tab registration
+│       ├── menu.h / .cpp       Window shell, resources & tab registration
 │       ├── widgets.h / .cpp    Theme colors, panels, toggles, dropdowns, hotkeys
-│       ├── localization.h      EN / RU string dictionary
+│       ├── localization.h      EN / 简体中文 / RU string dictionary
 │       └── tabs/
 │           ├── tabs.h
 │           └── settings_tab.cpp
-└── sdk/                        Internal DX11 GUI, utilities & Unity (Mono / IL2CPP) SDK
+└── sdk/                        Internal DX11 GUI, core utilities & Unity (Mono / IL2CPP) SDK
 
 resources/
 ├── cursors/                    Custom menu cursors
 └── fonts/                      Embedded WOFF2 fonts & icon font
 ```
 
-## はじまりの場所 · Usage
+## Usage
 
 1. Close the target Unity (Mono or IL2CPP) game.
 2. Place the built `dwmapi.dll` beside the game executable.
-3. Start the game; the overlay will wait for the Unity runtime and initialize automatically.
+3. Start the game; Aoi will detect the Unity backend and initialize automatically.
 4. Use the configured menu hotkey (default: `` ` `` / `VK_OEM_3`) to open or close the menu.
 
 External loaders such as BepInEx or MelonLoader may conflict with the hook system.
 
-## 記憶のかけら · Configuration
+## Configuration
 
-The **Settings** tab controls the menu hotkey, language, and background dimming.
-Choices are saved to `haxsdk.ini` beside the DLL (along with `haxsdk_logs.txt` for diagnostics).
+The **Settings** tab controls the menu hotkey, language (English / 简体中文 / Русский), and background dimming.
+Choices are saved to `aoi.ini` beside the DLL (along with `aoi.log` for diagnostics).
 
-To uninstall, close the game and remove `dwmapi.dll`, `haxsdk.ini`, and `haxsdk_logs.txt`.
+To uninstall, close the game and remove `dwmapi.dll`, `aoi.ini`, and `aoi.log`.
 
-## ものづくり · Building
+## Building
 
 ### Requirements
 
@@ -106,7 +105,7 @@ Or invoke CMake directly:
 
 ```powershell
 cmake -S . -B build/cmake -A x64
-cmake --build build/cmake --config Release --target Nagisa --parallel
+cmake --build build/cmake --config Release --target Aoi --parallel
 ```
 
 The finished DLL appears at:
@@ -117,7 +116,7 @@ build\Release\bin\dwmapi.dll
 
 Debug builds are available with `-Configuration Debug`.
 
-## 約束 · Responsible use
+## Responsible Use
 
 > [!WARNING]
 > Injecting into or hooking an online game may violate game or platform rules.
@@ -125,10 +124,10 @@ Debug builds are available with `-Configuration Debug`.
 > where every participant has agreed. You are responsible for how you use this
 > project and for any consequences.
 
-Nagisa is maintained as an independent, game-agnostic overlay template. Please
+Aoi is maintained as an independent, game-agnostic overlay template. Please
 do not use it to disrupt public games or someone else's experience.
 
-## 光の向こうへ · License
+## License
 
 See [LICENSE.txt](LICENSE.txt) for the project license and third-party
 component notices.

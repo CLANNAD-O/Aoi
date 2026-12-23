@@ -1,5 +1,5 @@
-#define HAXGUI_INCLUDE_INTERNAL
-#include "hax_gui_dx11.h"
+#define AOI_GUI_INCLUDE_INTERNAL
+#include "gui_dx11.h"
 
 #define WIN32_LEAN_AND_MEAN
 #include <Windows.h>
@@ -7,7 +7,7 @@
 #include <d3dcompiler.h>
 #pragma comment(lib, "d3dcompiler")
 
-namespace Hax::Gui
+namespace Aoi::Gui
 {
     extern const char* g_VertexShaderText;
     extern const char* g_PixelShaderText;
@@ -50,7 +50,7 @@ namespace Hax::Gui
 
     DirectX11Backend::DirectX11Backend(Context& ctx, ID3D11Device* device) : m_Context(ctx)
     {
-        HAX_ASSERT(device != nullptr);
+        AOI_ASSERT(device != nullptr);
 
         m_Device = device;
         m_Device->GetImmediateContext(&m_DeviceContext);
@@ -77,7 +77,7 @@ namespace Hax::Gui
 
     void DirectX11Backend::Render()
     {
-        HAX_ASSERT(m_Device != nullptr && "API not initialized");
+        AOI_ASSERT(m_Device != nullptr && "API not initialized");
 
         CopyRenderItems(m_Context.Layers);
 
@@ -182,13 +182,13 @@ namespace Hax::Gui
             case TextureFormat::R8G8B8A8_UNorm: return DXGI_FORMAT_R8G8B8A8_UNORM;
         }
 
-        HAX_ASSERT(0);
+        AOI_ASSERT(0);
         return DXGI_FORMAT_UNKNOWN;
     }
 
     Texture2D DirectX11Backend::CreateTexture(TextureFormat format, const uint8* pixels, uint32 width, uint32 height, uint32 depth)
     {
-        HAX_ASSERT(m_Device != nullptr && "API not initialized");
+        AOI_ASSERT(m_Device != nullptr && "API not initialized");
 
         DXGI_FORMAT dxgiFormat = ToDxgiFormat(format);
         D3D11_TEXTURE2D_DESC desc =
@@ -212,7 +212,7 @@ namespace Hax::Gui
             .SysMemSlicePitch = 0
         };
         m_Device->CreateTexture2D(&desc, pixels == nullptr ? nullptr : &subResource, &texture);
-        HAX_ASSERT(texture != nullptr);
+        AOI_ASSERT(texture != nullptr);
 
         D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {.Format = desc.Format};
         if (depth > 1)
@@ -260,7 +260,7 @@ namespace Hax::Gui
 
     void DirectX11Backend::DestroyTexture(Texture2D texture2D)
     {
-        HAX_ASSERT(m_Device != nullptr && "API not initialized");
+        AOI_ASSERT(m_Device != nullptr && "API not initialized");
 
         if (texture2D.View != nullptr)
             ((ID3D11ShaderResourceView*)texture2D.View)->Release();
@@ -274,10 +274,10 @@ namespace Hax::Gui
         ID3DBlob* vertexShaderBlob;
 
         res = D3DCompile(vertexShaderText, strlen(vertexShaderText), nullptr, nullptr, nullptr, "main", "vs_4_0", 0, 0, &vertexShaderBlob, nullptr);
-        HAX_PANIC(res == S_OK, g_Context->Logger, L"Unable to compile vertex shader: %08X", res);
+        AOI_PANIC(res == S_OK, g_Context->Logger, L"Unable to compile vertex shader: %08X", res);
 
         res = m_Device->CreateVertexShader(vertexShaderBlob->GetBufferPointer(), vertexShaderBlob->GetBufferSize(), nullptr, &m_VertexShader);
-        HAX_PANIC(res == S_OK, g_Context->Logger, L"Unable to create vertex shader: %08X", res);
+        AOI_PANIC(res == S_OK, g_Context->Logger, L"Unable to create vertex shader: %08X", res);
 
         D3D11_INPUT_ELEMENT_DESC layout[] =
         {
@@ -293,7 +293,7 @@ namespace Hax::Gui
         };
 
         res = m_Device->CreateInputLayout(layout, _countof(layout), vertexShaderBlob->GetBufferPointer(), vertexShaderBlob->GetBufferSize(), &m_InputLayout);
-        HAX_PANIC(res == S_OK, g_Context->Logger, L"Unable to create input layout: %08X", res);
+        AOI_PANIC(res == S_OK, g_Context->Logger, L"Unable to create input layout: %08X", res);
 
         vertexShaderBlob->Release();
     }
@@ -304,10 +304,10 @@ namespace Hax::Gui
         ID3DBlob* pixelShaderBlob;
 
         res = D3DCompile(pixelShaderText, strlen(pixelShaderText), nullptr, nullptr, nullptr, "main", "ps_4_0", 0, 0, &pixelShaderBlob, nullptr);
-        HAX_PANIC(res == S_OK, g_Context->Logger, L"Unable to compile pixel shader: %08X", res);
+        AOI_PANIC(res == S_OK, g_Context->Logger, L"Unable to compile pixel shader: %08X", res);
 
         res = m_Device->CreatePixelShader(pixelShaderBlob->GetBufferPointer(), pixelShaderBlob->GetBufferSize(), nullptr, &m_PixelShader);
-        HAX_PANIC(res == S_OK, g_Context->Logger, L"Unable to create pixel shader: %08X", res);
+        AOI_PANIC(res == S_OK, g_Context->Logger, L"Unable to create pixel shader: %08X", res);
 
         pixelShaderBlob->Release();
     }
@@ -329,7 +329,7 @@ namespace Hax::Gui
         };
 
         HRESULT res = m_Device->CreateBuffer(&desc, nullptr, &m_MatrixContantBuffer);
-        HAX_PANIC(res == S_OK, g_Context->Logger, L"Unable to create const buffer: %08X", res);
+        AOI_PANIC(res == S_OK, g_Context->Logger, L"Unable to create const buffer: %08X", res);
     }
 
     void DirectX11Backend::CreateRenderStates()
@@ -355,7 +355,7 @@ namespace Hax::Gui
             };
 
             HRESULT res = m_Device->CreateBlendState(&desc, &m_BlendState);
-            HAX_PANIC(res == S_OK, g_Context->Logger, L"Unable to create blend state: %08X", res);
+            AOI_PANIC(res == S_OK, g_Context->Logger, L"Unable to create blend state: %08X", res);
         }
 
         // Rasterizer
@@ -369,7 +369,7 @@ namespace Hax::Gui
             };
 
             HRESULT res = m_Device->CreateRasterizerState(&desc, &m_RasterizerState);
-            HAX_PANIC(res == S_OK, g_Context->Logger, L"Unable to create rast state: %08X", res);
+            AOI_PANIC(res == S_OK, g_Context->Logger, L"Unable to create rast state: %08X", res);
         }
 
         // Depth-stencil
@@ -382,7 +382,7 @@ namespace Hax::Gui
             };
 
             HRESULT res = m_Device->CreateDepthStencilState(&desc, &m_DepthStencilState);
-            HAX_PANIC(res == S_OK, g_Context->Logger, L"Unable to create depth state: %08X", res);
+            AOI_PANIC(res == S_OK, g_Context->Logger, L"Unable to create depth state: %08X", res);
         }
 
         // Sampler
@@ -400,7 +400,7 @@ namespace Hax::Gui
             };
 
             HRESULT res = m_Device->CreateSamplerState(&desc, &m_Sampler);
-            HAX_PANIC(res == S_OK, g_Context->Logger, L"Unable to create sampler state: %08X", res);
+            AOI_PANIC(res == S_OK, g_Context->Logger, L"Unable to create sampler state: %08X", res);
         }
     }
 
@@ -420,7 +420,7 @@ namespace Hax::Gui
         {
             D3D11_MAPPED_SUBRESOURCE mappedResource;
             HRESULT res = m_DeviceContext->Map(m_MatrixContantBuffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &mappedResource);
-            HAX_PANIC(res == S_OK, g_Context->Logger, L"Unable to map const buffer: %08X", res);
+            AOI_PANIC(res == S_OK, g_Context->Logger, L"Unable to map const buffer: %08X", res);
 
             VERTEX_CONSTANT_BUFFER_DX11* constantBuffer = (VERTEX_CONSTANT_BUFFER_DX11*)mappedResource.pData;
             float L = 0;
@@ -457,7 +457,6 @@ namespace Hax::Gui
         m_DeviceContext->OMSetDepthStencilState(m_DepthStencilState, 0);
         m_DeviceContext->RSSetState(m_RasterizerState);
 
-        m_DeviceContext->PSSetShaderResources(1, 1, (ID3D11ShaderResourceView**)&g_Context->AtlasArray.View);
         m_DeviceContext->PSSetShaderResources(2, 1, (ID3D11ShaderResourceView**)&g_Context->Bitmap.Texture.View);
     }
 
@@ -486,7 +485,7 @@ namespace Hax::Gui
             };
 
             HRESULT res = m_Device->CreateBuffer(&desc, nullptr, &m_InstanceBuffer);
-            HAX_PANIC(res == S_OK, g_Context->Logger, L"Unable to create instance buffer: %08X", res);
+            AOI_PANIC(res == S_OK, g_Context->Logger, L"Unable to create instance buffer: %08X", res);
 
             #ifdef _DEBUG
             StringBuilder<> sb;
@@ -497,7 +496,7 @@ namespace Hax::Gui
 
         D3D11_MAPPED_SUBRESOURCE resource;
         HRESULT res = m_DeviceContext->Map(m_InstanceBuffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &resource);
-        HAX_PANIC(res == S_OK, g_Context->Logger, L"Unable to map instance buffer: %08X", res);
+        AOI_PANIC(res == S_OK, g_Context->Logger, L"Unable to map instance buffer: %08X", res);
 
         size_t offset = 0;
         for (Layer* layer : layers)
@@ -543,7 +542,7 @@ namespace Hax::Gui
 
     void Initialize(Handle hwnd, ID3D11Device* device)
     {
-        HAX_ASSERT(g_Context == nullptr && "Context already initialized");
+        AOI_ASSERT(g_Context == nullptr && "Context already initialized");
 
         g_Context = New<Context>();
         Initialize(hwnd);
@@ -718,19 +717,6 @@ VS_OUTPUT main(VS_INPUT input, uint vertId : SV_VertexID)
     
             input.params58.xy = lerp(uvMin, uvMax, vert_to_uv[vertId]);
             output.pixPos = calcGlyphRect(input, vertId);
-            break;
-        }
-        case 6:
-        {
-            float2 vert_to_uv[6] = { {0,0}, {1,0}, {0,1}, {0,1}, {1,0}, {1,1} };
-    
-            float2 uvMin = input.params58.xy;
-            float2 uvMax = input.params58.zw;
-    
-            input.params58.xy = lerp(uvMin, uvMax, vert_to_uv[vertId]);
-            input.params14.xy += 2.0;
-            input.params14.zw -= 2.0;
-            output.pixPos = calcRect(input, vertId);
             break;
         }
         case 5:
@@ -948,7 +934,6 @@ float4 shaderLine(PS_INPUT input)
 
 sampler sampler0 : register(s0);
 Texture2D texture0 : register(t0);
-Texture2DArray fontTexture : register(t1);
 Texture2D atlasTexture : register(t2);
 float4 shaderImage(PS_INPUT input)
 {
@@ -976,36 +961,6 @@ float4 shaderImage(PS_INPUT input)
     return finalColor;
 }
 
-float4 shaderMsdfGlyph(PS_INPUT input)
-{
-    float3 uv = float3(input.params58.xy, input.params912.x);
-    float pxRange = input.params912.y;
-    float2 texSize = input.params912.zw;
-    float weight = input.param13;
-
-    float outlineFactor = 0.2 * step(0.01, input.param14); 
-    float4 strokeColor = input.color2;
-
-    float3 msd = fontTexture.Sample(sampler0, uv).rgb; 
-    float d_raw = max(min(msd.r, msd.g), min(max(msd.r, msd.g), msd.b));
-    float d = d_raw + weight;
-
-    float2 dest = 1.0 / fwidth(uv.xy); 
-    float px_size = max(0.5 * dot((pxRange / texSize), dest), 1.0);
-    
-    float f_mask = saturate((d - 0.5) * px_size + 0.5);
-    float s_mask = saturate((d - (0.5 - outlineFactor)) * px_size + 0.5);
-    
-    s_mask *= step(0.01, d_raw); 
-    
-    float o_mask = saturate(s_mask - f_mask);
-
-    float4 fill = float4(input.color1.rgb * input.color1.a * f_mask, input.color1.a * f_mask);
-    float4 stroke = float4(strokeColor.rgb * strokeColor.a * o_mask, strokeColor.a * o_mask);
-
-    return fill + stroke;
-}
-
 float4 shaderGlyph(PS_INPUT input) 
 {
     float2 uv = input.params58.xy;
@@ -1027,7 +982,6 @@ float4 main(PS_INPUT input) : SV_Target
         case 3: return shaderTriangle(input);
         case 4: return shaderLine(input);
         case 5: return shaderImage(input);
-        case 6: return shaderMsdfGlyph(input);
         case 7: return shaderGlyph(input);
     }
     return float4(0,0,0,0);

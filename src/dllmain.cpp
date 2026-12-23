@@ -1,13 +1,10 @@
 ﻿#include <pch.h>
 
-namespace Cheat
-{
-    extern void Initialize(HMODULE hDll);
-}
+#include <app.h>
 
 static unsigned int WINAPI Start(void* hDll)
 {
-    Cheat::Initialize((HMODULE)hDll);
+    Aoi::App::Initialize((HMODULE)hDll);
     return 0;
 }
 

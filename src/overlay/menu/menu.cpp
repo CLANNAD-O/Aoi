@@ -1,21 +1,20 @@
 #include <pch.h>
 
-#include "menu.h"
-
-#include <cheat.h>
+#include <app.h>
+#include <overlay/menu/localization.h>
+#include <overlay/menu/menu.h>
+#include <overlay/menu/tabs/tabs.h>
+#include <overlay/menu/widgets.h>
+#include <overlay/overlay.h>
 #include <resource.h>
 
-#include "localization.h"
-#include "widgets.h"
-#include "tabs/tabs.h"
-
-namespace Cheat
+namespace Aoi::Menu
 {
     struct Tab
     {
         void(*DrawFunc)(void);
-        LocKey Loc;
-        Hax::char16 Icon;
+        LocKey      Loc;
+        Aoi::char16 Icon;
     };
 
     static const Tab g_Tabs[] =
@@ -24,100 +23,94 @@ namespace Cheat
     };
     static size_t g_ActiveTab = 0;
 
-    void ToggleMenuVisibility()
+    void Prepare()
     {
-        const UINT msg = G->ToggleMenuMsg.load(std::memory_order_acquire);
-        const HWND hwnd = G->GameWndHandle.load(std::memory_order_acquire);
-        if (msg != 0 && hwnd != nullptr)
-            ::PostMessageW(hwnd, msg, 0, 0);
-    }
+        Aoi::Gui::CreateLayer(L"Background", -1);
+        Aoi::Gui::CreateLayer(L"Popups", 1);
 
-    void PrepareMenu()
-    {
-        Hax::Gui::CreateLayer(L"Background", -1);
-        Hax::Gui::CreateLayer(L"Popups", 1);
-
-        Hax::Handle hCheat = (Hax::Handle)G->Handle;
+        const Aoi::Handle hMod = (Aoi::Handle)App::Module();
 
         // Fonts
         {
-            G->NunitoSans_SemiBold  = Hax::Gui::LoadFont(Hax::Gui::GetResourceData(hCheat, IDR_WOFF21, L"WOFF2"));
-            G->NunitoSans_Bold      = Hax::Gui::LoadFont(Hax::Gui::GetResourceData(hCheat, IDR_WOFF22, L"WOFF2"));
-            G->NunitoSans_ExtraBold = Hax::Gui::LoadFont(Hax::Gui::GetResourceData(hCheat, IDR_WOFF23, L"WOFF2"));
-            G->Icons_Solid          = Hax::Gui::LoadFont(Hax::Gui::GetResourceData(hCheat, IDR_WOFF24, L"WOFF2"));
+            auto& fonts = Overlay::GetFonts();
+            fonts.SemiBold  = Aoi::Gui::LoadFont(Aoi::Gui::GetResourceData(hMod, IDR_WOFF21, L"WOFF2"));
+            fonts.Bold      = Aoi::Gui::LoadFont(Aoi::Gui::GetResourceData(hMod, IDR_WOFF22, L"WOFF2"));
+            fonts.ExtraBold = Aoi::Gui::LoadFont(Aoi::Gui::GetResourceData(hMod, IDR_WOFF23, L"WOFF2"));
+            fonts.Icons     = Aoi::Gui::LoadFont(Aoi::Gui::GetResourceData(hMod, IDR_WOFF24, L"WOFF2"));
         }
 
         // Mouse textures
         {
-            Hax::Gui::SetMouseTextureFromRes(Hax::Gui::MouseIcon_Arrow, hCheat, IDC_CURSOR7);
-            Hax::Gui::SetMouseTextureFromRes(Hax::Gui::MouseIcon_TextInput, hCheat, IDC_CURSOR1);
-            Hax::Gui::SetMouseTextureFromRes(Hax::Gui::MouseIcon_ResizeAll, hCheat, IDC_CURSOR6);
-            Hax::Gui::SetMouseTextureFromRes(Hax::Gui::MouseIcon_ResizeNS, hCheat, IDC_CURSOR9);
-            Hax::Gui::SetMouseTextureFromRes(Hax::Gui::MouseIcon_ResizeEW, hCheat, IDC_CURSOR4);
-            Hax::Gui::SetMouseTextureFromRes(Hax::Gui::MouseIcon_ResizeNESW, hCheat, IDC_CURSOR3);
-            Hax::Gui::SetMouseTextureFromRes(Hax::Gui::MouseIcon_ResizeNWSE, hCheat, IDC_CURSOR2);
-            Hax::Gui::SetMouseTextureFromRes(Hax::Gui::MouseIcon_Hand, hCheat, IDC_CURSOR5);
-            Hax::Gui::SetMouseTextureFromRes(Hax::Gui::MouseIcon_NotAllowed, hCheat, IDC_CURSOR8);
+            Aoi::Gui::SetMouseTextureFromRes(Aoi::Gui::MouseIcon_Arrow,      hMod, IDC_CURSOR7);
+            Aoi::Gui::SetMouseTextureFromRes(Aoi::Gui::MouseIcon_TextInput,  hMod, IDC_CURSOR1);
+            Aoi::Gui::SetMouseTextureFromRes(Aoi::Gui::MouseIcon_ResizeAll,  hMod, IDC_CURSOR6);
+            Aoi::Gui::SetMouseTextureFromRes(Aoi::Gui::MouseIcon_ResizeNS,   hMod, IDC_CURSOR9);
+            Aoi::Gui::SetMouseTextureFromRes(Aoi::Gui::MouseIcon_ResizeEW,   hMod, IDC_CURSOR4);
+            Aoi::Gui::SetMouseTextureFromRes(Aoi::Gui::MouseIcon_ResizeNESW, hMod, IDC_CURSOR3);
+            Aoi::Gui::SetMouseTextureFromRes(Aoi::Gui::MouseIcon_ResizeNWSE, hMod, IDC_CURSOR2);
+            Aoi::Gui::SetMouseTextureFromRes(Aoi::Gui::MouseIcon_Hand,       hMod, IDC_CURSOR5);
+            Aoi::Gui::SetMouseTextureFromRes(Aoi::Gui::MouseIcon_NotAllowed, hMod, IDC_CURSOR8);
         }
     }
 
-    void RenderMenu()
+    void Render()
     {
         BeginWindow();
         {
             if (BeginSidePanel())
             {
-                const float sidePanelWidth = Hax::Gui::GetContentRegionAvail().X;
+                const float sidePanelWidth = Aoi::Gui::GetContentRegionAvail().X;
 
-                Hax::Gui::Space(30_px);
+                Aoi::Gui::Space(30_px);
 
                 // Project title
                 {
-                    constexpr Hax::WStringView title = L"Nagisa";
-                    const float titleH = Hax::Gui::Scale(30.f);
-                    const Hax::Vector2 titleSize = Hax::Gui::CalcTextSize(G->NunitoSans_ExtraBold, title, titleH);
+                    constexpr Aoi::WStringView title = L"Aoi";
+                    const float titleH = Aoi::Gui::Scale(30.f);
+                    const auto titleFont = Overlay::GetFonts().ExtraBold;
+                    const Aoi::Vector2 titleSize = Aoi::Gui::CalcTextSize(titleFont, title, titleH);
 
-                    Hax::Gui::BeginHorizontal();
+                    Aoi::Gui::BeginHorizontal();
                     {
-                        Hax::Gui::Space((sidePanelWidth - titleSize.X) / 2.f);
-                        Label(G->NunitoSans_ExtraBold, title, titleH, Hax::Gui::Color::White);
+                        Aoi::Gui::Space((sidePanelWidth - titleSize.X) / 2.f);
+                        Label(titleFont, title, titleH, Aoi::Gui::Color::White);
                     }
-                    Hax::Gui::EndHorizontal();
+                    Aoi::Gui::EndHorizontal();
                 }
 
-                Hax::Gui::Space(30_px);
+                Aoi::Gui::Space(30_px);
 
                 const float padding = 12_px;
-                Hax::Gui::BeginHorizontal();
+                Aoi::Gui::BeginHorizontal();
                 {
-                    Hax::Gui::Space(padding);
-                    Hax::Gui::BeginContainer(0, { .W = sidePanelWidth - padding * 2.f });
+                    Aoi::Gui::Space(padding);
+                    Aoi::Gui::BeginContainer(0, { .W = sidePanelWidth - padding * 2.f });
                     {
-                        Hax::Gui::BeginVertical(5_px);
+                        Aoi::Gui::BeginVertical(5_px);
                         {
                             for (size_t i = 0; i < _countof(g_Tabs); ++i)
                             {
-                                if (TabButton(HAX_LINE + i, G->Loc[g_Tabs[i].Loc], g_Tabs[i].Icon, g_ActiveTab == i))
+                                if (TabButton(AOI_LINE + i, App::Loc()[g_Tabs[i].Loc], g_Tabs[i].Icon, g_ActiveTab == i))
                                     g_ActiveTab = i;
                             }
                         }
-                        Hax::Gui::EndVertical();
+                        Aoi::Gui::EndVertical();
                     }
-                    Hax::Gui::EndContainer();
+                    Aoi::Gui::EndContainer();
                 }
-                Hax::Gui::EndHorizontal();
+                Aoi::Gui::EndHorizontal();
 
                 EndSidePanel();
             }
 
             // Main area
-            Hax::Gui::BeginContainer(Hax::Hash("Main area"), { .Clip = true, .ScrollY = true });
+            Aoi::Gui::BeginContainer(Aoi::Hash("Main area"), { .Clip = true, .ScrollY = true });
             {
-                Hax::Gui::BeginHorizontal();
+                Aoi::Gui::BeginHorizontal();
                 g_Tabs[g_ActiveTab].DrawFunc();
-                Hax::Gui::EndHorizontal();
+                Aoi::Gui::EndHorizontal();
             }
-            Hax::Gui::EndContainer();
+            Aoi::Gui::EndContainer();
         }
         EndWindow();
     }

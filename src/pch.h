@@ -8,7 +8,7 @@
 #include <d3d11.h>
 #pragma comment(lib, "d3d11.lib")
 
-#include <sdk/unity/hax_unity.h>
-#include <sdk/hax_guarded.h>
-#include <sdk/gui/hax_gui_dx11.h>
+#include <sdk/unity/unity.h>
+#include <sdk/guarded.h>
+#include <sdk/gui/gui_dx11.h>
 #include <safetyhook.hpp>

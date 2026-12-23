@@ -1,10 +1,10 @@
-#include "hax.h"
+#include "core.h"
 
 #define WIN32_LEAN_AND_MEAN
 #include <Windows.h>
 #include <strsafe.h>
 
-namespace Hax
+namespace Aoi
 {
     void Panic(LogFile* logFile, const char16* fmt, ...)
     {
@@ -15,7 +15,7 @@ namespace Hax
         va_end(args);
 
         if (logFile != nullptr)
-            Hax::LogError(*logFile, msgBuf);
+            Aoi::LogError(*logFile, msgBuf);
 
         char16 finalBuffer[1024];
         ::StringCchPrintfW(finalBuffer, _countof(finalBuffer),
@@ -24,7 +24,7 @@ namespace Hax
             L"Application will be closed!",
             msgBuf);
 
-        ::MessageBoxW(NULL, finalBuffer, L"HAXSDK - Assertion Failed", 
+        ::MessageBoxW(NULL, finalBuffer, L"Aoi - Critical Error", 
             MB_OK | MB_ICONERROR | MB_SETFOREGROUND | MB_SYSTEMMODAL);
 
         if (::IsDebuggerPresent())
@@ -62,7 +62,7 @@ namespace Hax
         if (!ptr) return;
 
         AllocHeader* header = (AllocHeader*)((uint8*)ptr - sizeof(AllocHeader));
-        HAX_ASSERT(header->Magic == (size_t)&alloc);
+        AOI_ASSERT(header->Magic == (size_t)&alloc);
 
         header->Magic = 0;
         alloc.TotalAllocated -= header->Size;
@@ -245,8 +245,8 @@ namespace Hax
         logFile.hMutex = (Handle)::CreateMutexW(NULL, FALSE, NULL);
 
         wchar_t prevName[MAX_PATH];
-        const Hax::char16* baseName = fileName;
-        for (const Hax::char16* p = fileName; *p != L'\0'; ++p)
+        const Aoi::char16* baseName = fileName;
+        for (const Aoi::char16* p = fileName; *p != L'\0'; ++p)
         {
             if (*p == L'\\' || *p == L'/')
                 baseName = p + 1;
@@ -279,7 +279,7 @@ namespace Hax
                 freopen_s(&tmp, "CONOUT$", "w", stderr);
                 freopen_s(&tmp, "CONIN$", "r", stdin);
 
-                ::SetConsoleTitleW(L"HaxSdk Log Console");
+                ::SetConsoleTitleW(L"Aoi Log Console");
             }
         }
     }
@@ -322,7 +322,7 @@ namespace Hax
         ::StringCchVPrintfW(msgBuf, _countof(msgBuf), fmt, args);
 
         char16 finalLine[768];
-        ::StringCchPrintfW(finalLine, _countof(finalLine), L"[%-7ls:   HAXSDK] %ls\r\n", tag, msgBuf);
+        ::StringCchPrintfW(finalLine, _countof(finalLine), L"[%-7ls:      AOI] %ls\r\n", tag, msgBuf);
         size_t lineLen = ::wcslen(finalLine);
 
         if (hMutex != nullptr)

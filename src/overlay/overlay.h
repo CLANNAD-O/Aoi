@@ -1,8 +1,19 @@
 #pragma once
 
-#include "menu/menu.h"
+#include <overlay/menu/menu.h>
+#include <sdk/gui/gui.h>
 
-namespace Cheat
+namespace Aoi::Overlay
 {
-    void RenderOverlay();
+    struct Fonts
+    {
+        Aoi::Gui::FontHandle SemiBold{};
+        Aoi::Gui::FontHandle Bold{};
+        Aoi::Gui::FontHandle ExtraBold{};
+        Aoi::Gui::FontHandle Icons{};
+    };
+
+    Fonts&  GetFonts();
+    size_t& KeyListenerId();
+    void    Render();
 }

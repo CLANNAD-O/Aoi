@@ -1,6 +1,6 @@
 #pragma once
 
-#include "hax_unity_mscorlib.h"
+#include "unity_mscorlib.h"
 
 namespace Unity
 {
@@ -97,7 +97,7 @@ namespace Unity
 
         bool                            operator==(const Vector2&) const = default; 
                                         operator Vector3() const { return Vector3(X, Y, 0.f); }
-                                        operator Hax::Vector2() const { return Hax::Vector2(X, Y); }
+                                        operator Aoi::Vector2() const { return Aoi::Vector2(X, Y); }
 
         static System::Type             typeof();
 
@@ -207,7 +207,7 @@ namespace Unity
                                         Rect(float x, float y, float width, float height) : X(x), Y(y), Width(width), Height(height) {}
                                         Rect(Vector2 pos, Vector2 size) : X(pos.X), Y(pos.Y), Width(size.X), Height(size.Y) {}
 
-                                        operator Hax::Rect() const { return Hax::Rect({X, Y}, {X + Width, Y + Height}); }
+                                        operator Aoi::Rect() const { return Aoi::Rect({X, Y}, {X + Width, Y + Height}); }
 
         static System::Type             typeof();
 

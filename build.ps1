@@ -158,7 +158,7 @@ if ($script:stepExit -eq 0) {
     if ($Clean) {
         Invoke-CMakeStep -Arguments @('--build', $buildDir, '--config', $Configuration, '--target', 'clean')
     } else {
-        $buildArgs = @('--build', $buildDir, '--config', $Configuration, '--target', 'Nagisa', '--parallel')
+        $buildArgs = @('--build', $buildDir, '--config', $Configuration, '--target', 'Aoi', '--parallel')
         if ($Rebuild) {
             $buildArgs += '--clean-first'
         }

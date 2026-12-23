@@ -1,0 +1,221 @@
+#include <pch.h>
+
+#include <app.h>
+#include <hooks/game_hooks.h>
+#include <hooks/graphics_hooks.h>
+#include <hooks/hook_manager.h>
+#include <hooks/input_hooks.h>
+
+#include <atomic>
+
+namespace Aoi::App
+{
+    namespace
+    {
+        HMODULE                     g_Module = nullptr;
+        Aoi::char16                 g_ConfigPath[MAX_PATH] = L"aoi.ini";
+        Aoi::char16                 g_LogPath[MAX_PATH] = L"aoi.log";
+        Aoi::IniFile                g_Config{ L"aoi.ini" };
+        Aoi::LogFile                g_Logger{};
+        Settings                    g_Settings{};
+        const WStringView*          g_Loc = g_LocDict[Lang_Eng];
+        std::atomic_flag            g_ExitSaved = ATOMIC_FLAG_INIT;
+
+        template <typename Pred>
+        bool WaitUntil(ULONGLONG timeoutMs, const wchar_t* timeoutError, Pred&& pred)
+        {
+            const ULONGLONG start = ::GetTickCount64();
+            while (!pred())
+            {
+                if (::GetTickCount64() - start >= timeoutMs)
+                {
+                    if (timeoutError != nullptr)
+                        Aoi::LogError(g_Logger, L"%ls", timeoutError);
+                    return false;
+                }
+                ::Sleep(200);
+            }
+            return true;
+        }
+
+        bool WaitForUnityProcess(ULONGLONG timeoutMs)
+        {
+            const ULONGLONG start = ::GetTickCount64();
+            while (!Aoi::Unity::IsUnityProcess())
+            {
+                if (::GetTickCount64() - start >= timeoutMs)
+                    return false;
+                ::Sleep(100);
+            }
+            return true;
+        }
+
+        void AbortInitialization()
+        {
+            Hooks::DisableAll();
+            Aoi::CloseLogFile(g_Logger);
+        }
+
+        void ResolveModuleFilePaths(HMODULE module)
+        {
+            wchar_t modulePath[MAX_PATH]{};
+            const DWORD length = ::GetModuleFileNameW(module, modulePath, (DWORD)_countof(modulePath));
+            if (length == 0 || length >= (DWORD)_countof(modulePath))
+                return;
+
+            wchar_t* lastSlash = ::wcsrchr(modulePath, L'\\');
+            if (lastSlash == nullptr)
+                lastSlash = ::wcsrchr(modulePath, L'/');
+            const size_t dirLen = lastSlash != nullptr ? (size_t)(lastSlash - modulePath + 1) : 0;
+
+            struct FileTarget { const Aoi::char16* Name; Aoi::char16* Buffer; };
+            const FileTarget targets[] =
+            {
+                { L"aoi.ini", g_ConfigPath },
+                { L"aoi.log", g_LogPath },
+            };
+
+            for (const FileTarget& target : targets)
+            {
+                const size_t nameLen = wcslen(target.Name);
+                if (dirLen + nameLen + 1 > MAX_PATH)
+                    continue;
+
+                if (dirLen > 0)
+                    wmemcpy(target.Buffer, modulePath, dirLen);
+                wcscpy_s(target.Buffer + dirLen, MAX_PATH - dirLen, target.Name);
+            }
+        }
+
+        template <int Default, int Min, int Max>
+        void IniFileRead_IntClamped(void* data, const char* str)
+        {
+            int value = Default;
+            if (sscanf_s(str, "%d", &value) != 1)
+                value = Default;
+
+            *(int*)data = Aoi::Clamp(value, Min, Max);
+        }
+
+        void IniFileRead_MenuHotkey(void* data, const char* str)
+        {
+            int value = VK_OEM_3;
+            if (sscanf_s(str, "%d", &value) != 1 || value < 0x08 || value > 255)
+                value = VK_OEM_3;
+
+            *(int*)data = value;
+        }
+
+        void SetupConfig()
+        {
+            g_Config.FileName = g_ConfigPath;
+
+            Aoi::IniAddEntry(g_Config, "Settings", "UseConsole",       &g_Settings.UseConsole,       Aoi::IniFileWrite_Bool, Aoi::IniFileRead_Bool);
+            Aoi::IniAddEntry(g_Config, "Settings", "VkOpenClose",      &g_Settings.VkOpenClose,      Aoi::IniFileWrite_Int,  IniFileRead_MenuHotkey);
+            Aoi::IniAddEntry(g_Config, "Settings", "Language",         &g_Settings.Language,         Aoi::IniFileWrite_Int,  IniFileRead_IntClamped<0, 0, Lang_Count - 1>);
+            Aoi::IniAddEntry(g_Config, "Settings", "DarkenBackground", &g_Settings.DarkenBackground, Aoi::IniFileWrite_Bool, Aoi::IniFileRead_Bool);
+
+            Aoi::IniLoad(g_Config);
+            g_Loc = g_LocDict[g_Settings.Language];
+        }
+    }
+
+    HMODULE Module()
+    {
+        return g_Module;
+    }
+
+    Aoi::LogFile& Logger()
+    {
+        return g_Logger;
+    }
+
+    Aoi::IniFile& Config()
+    {
+        return g_Config;
+    }
+
+    Settings& GetSettings()
+    {
+        return g_Settings;
+    }
+
+    const WStringView* Loc()
+    {
+        return g_Loc;
+    }
+
+    void SetLanguage(Lang lang)
+    {
+        g_Settings.Language = lang;
+        g_Loc = g_LocDict[lang];
+    }
+
+    void SaveConfig()
+    {
+        Aoi::IniSave(g_Config);
+    }
+
+    void SaveAndCloseOnExit()
+    {
+        if (!g_ExitSaved.test_and_set(std::memory_order_acq_rel))
+        {
+            Aoi::Log(g_Logger, L"Saving ini...");
+            Aoi::IniSave(g_Config);
+            Aoi::CloseLogFile(g_Logger);
+        }
+    }
+
+    void Initialize(HMODULE module)
+    {
+        if (!WaitForUnityProcess(3000))
+            return;
+
+        HMODULE pinnedModule = nullptr;
+        ::GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+            reinterpret_cast<LPCWSTR>(&Initialize), &pinnedModule);
+
+        g_Module = module;
+
+        ResolveModuleFilePaths(module);
+        SetupConfig();
+        Aoi::InitLogFile(g_Logger, g_LogPath, g_Settings.UseConsole);
+
+        constexpr ULONGLONG kTimeoutMs = 60000;
+        if (!GameHooks::WaitForUnityReady(kTimeoutMs))
+        {
+            Aoi::LogError(g_Logger, L"Unity initialization failed; disabling Aoi");
+            AbortInitialization();
+            return;
+        }
+
+        Aoi::Unity::Initialize(&g_Logger);
+
+        if (!InputHooks::Install())
+        {
+            Aoi::LogError(g_Logger, L"Input hook installation failed; disabling Aoi");
+            AbortInitialization();
+            return;
+        }
+
+        if (!WaitUntil(kTimeoutMs, L"Timed out waiting for d3d11.dll; disabling Aoi", [] { return ::GetModuleHandleW(L"d3d11.dll") != nullptr; }))
+        {
+            AbortInitialization();
+            return;
+        }
+
+        if (!GraphicsHooks::Install())
+        {
+            Aoi::LogError(g_Logger, L"Graphics hook installation failed; disabling Aoi");
+            AbortInitialization();
+            return;
+        }
+
+        if (!GameHooks::InstallGameHooks())
+        {
+            Aoi::LogError(g_Logger, L"Game hook installation failed; disabling Aoi");
+            AbortInitialization();
+            return;
+        }
+    }
+}

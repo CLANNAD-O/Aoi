@@ -1,0 +1,60 @@
+#include <pch.h>
+
+#include <app.h>
+#include <hooks/hook_manager.h>
+
+namespace Aoi::Hooks
+{
+    namespace
+    {
+        Aoi::Vector<SafetyHookInline*> g_ActiveHooks;
+    }
+
+    bool Install(void* target, void* detour, SafetyHookInline& out, const char* name)
+    {
+        if (target == nullptr)
+        {
+            Aoi::LogError(App::Logger(), L"Failed to hook %hs: target is null", name);
+            return false;
+        }
+
+        auto res = SafetyHookInline::create(target, detour);
+        if (!res.has_value())
+        {
+            Aoi::LogError(App::Logger(), L"Failed to hook %hs. Error %d", name, (int)res.error().type);
+            return false;
+        }
+
+        out = std::move(*res);
+        g_ActiveHooks.PushBack(&out);
+        return true;
+    }
+
+    bool InstallModuleProc(HMODULE module, const char* procName, void* detour, SafetyHookInline& out)
+    {
+        void* procPtr = module != nullptr ? ::GetProcAddress(module, procName) : nullptr;
+        if (procPtr == nullptr)
+        {
+            Aoi::LogError(App::Logger(), L"Proc %hs not found", procName);
+            return false;
+        }
+
+        return Install(procPtr, detour, out, procName);
+    }
+
+    void Disable(SafetyHookInline& hook)
+    {
+        (void)hook.disable();
+        g_ActiveHooks.FindErase(&hook);
+    }
+
+    void DisableAll()
+    {
+        for (SafetyHookInline* hook : g_ActiveHooks)
+        {
+            if (hook != nullptr)
+                (void)hook->disable();
+        }
+        g_ActiveHooks.Clear();
+    }
+}

@@ -1,58 +1,118 @@
 #include <pch.h>
 
-#include <cheat.h>
+#include <app.h>
+#include <hooks/game_hooks.h>
+#include <hooks/hook_manager.h>
 
-namespace Cheat
+#include <atomic>
+
+namespace Aoi::GameHooks
 {
-    extern bool Hook(void* ptr, void* detour, SafetyHookInline& out, const char* name);
-    extern bool HookModuleProc(HMODULE module, const char* procName, void* procHook, SafetyHookInline& out);
-
-    static void* Hooked_RuntimeInvoke(void* a1, void* a2, void* a3, void* a4)
+    namespace
     {
-        void* ret = G->RuntimeInvokeHook.unsafe_call<void*>(a1, a2, a3, a4);
+        SafetyHookInline  g_RuntimeInvokeHook;
+        std::atomic<bool> g_UnityLoadedPending{ false };
+        SRWLOCK           g_UnityLoadedLock = SRWLOCK_INIT;
+        HANDLE            g_UnityLoadedEvent = nullptr;
 
-        if (G->UnityLoadedEventPending.load(std::memory_order_acquire) && a1 != nullptr)
+        void* Hooked_RuntimeInvoke(void* a1, void* a2, void* a3, void* a4)
         {
-            using Func = const char* (*)(void*);
-            static Func method_get_name = (Func)::GetProcAddress(
-                (HMODULE)Hax::Unity::GetUvmHandle(),
-                Hax::Unity::IsMono() ? "mono_method_get_name" : "il2cpp_method_get_name");
+            void* ret = g_RuntimeInvokeHook.unsafe_call<void*>(a1, a2, a3, a4);
 
-            if (method_get_name != nullptr)
+            if (g_UnityLoadedPending.load(std::memory_order_acquire) && a1 != nullptr)
             {
-                const char* rawName = method_get_name(a1);
-                if (rawName != nullptr && Hax::StringView(rawName) == "Update")
+                using Func = const char* (*)(void*);
+                static Func method_get_name = (Func)::GetProcAddress(
+                    (HMODULE)Aoi::Unity::GetUvmHandle(),
+                    Aoi::Unity::IsMono() ? "mono_method_get_name" : "il2cpp_method_get_name");
+
+                if (method_get_name != nullptr)
                 {
-                    ::AcquireSRWLockExclusive(&G->UnityLoadedLock);
-                    if (G->UnityLoadedEvent != nullptr)
+                    const char* rawName = method_get_name(a1);
+                    if (rawName != nullptr && Aoi::StringView(rawName) == "Update")
                     {
-                        ::SetEvent(G->UnityLoadedEvent);
-                        G->UnityLoadedEvent = nullptr;
+                        ::AcquireSRWLockExclusive(&g_UnityLoadedLock);
+                        if (g_UnityLoadedEvent != nullptr)
+                        {
+                            ::SetEvent(g_UnityLoadedEvent);
+                            g_UnityLoadedEvent = nullptr;
+                        }
+                        g_UnityLoadedPending.store(false, std::memory_order_release);
+                        ::ReleaseSRWLockExclusive(&g_UnityLoadedLock);
                     }
-                    G->UnityLoadedEventPending.store(false, std::memory_order_release);
-                    ::ReleaseSRWLockExclusive(&G->UnityLoadedLock);
                 }
             }
-        }
 
-        return ret;
+            return ret;
+        }
     }
 
-    bool HookRuntimeInvoke()
+    bool WaitForUnityReady(ULONGLONG timeoutMs)
     {
-        const char* invokeProc = Hax::Unity::IsMono() ? "mono_runtime_invoke" : "il2cpp_runtime_invoke";
-        if (!HookModuleProc((HMODULE)Hax::Unity::GetUvmHandle(), invokeProc, Hooked_RuntimeInvoke, G->RuntimeInvokeHook))
+        Aoi::Log(App::Logger(), L"Waiting for Unity virtual machine...");
+        const ULONGLONG start = ::GetTickCount64();
+        while (Aoi::Unity::GetUvmHandle() == 0)
+        {
+            if (::GetTickCount64() - start >= timeoutMs)
+            {
+                Aoi::LogError(App::Logger(), L"Timed out waiting for the Unity virtual machine");
+                return false;
+            }
+            ::Sleep(200);
+        }
+
+        Aoi::Log(App::Logger(), L"Detected Unity backend: %ls", Aoi::Unity::IsMono() ? L"Mono" : L"IL2CPP");
+
+        HANDLE hEvent = ::CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        if (hEvent == nullptr)
+        {
+            Aoi::LogError(App::Logger(), L"Failed to create Unity load event");
             return false;
+        }
+
+        ::AcquireSRWLockExclusive(&g_UnityLoadedLock);
+        g_UnityLoadedEvent = hEvent;
+        g_UnityLoadedPending.store(true, std::memory_order_release);
+        ::ReleaseSRWLockExclusive(&g_UnityLoadedLock);
+
+        const char* invokeProc = Aoi::Unity::IsMono() ? "mono_runtime_invoke" : "il2cpp_runtime_invoke";
+        if (!Hooks::InstallModuleProc((HMODULE)Aoi::Unity::GetUvmHandle(), invokeProc, Hooked_RuntimeInvoke, g_RuntimeInvokeHook))
+        {
+            ::AcquireSRWLockExclusive(&g_UnityLoadedLock);
+            g_UnityLoadedEvent = nullptr;
+            g_UnityLoadedPending.store(false, std::memory_order_release);
+            ::ReleaseSRWLockExclusive(&g_UnityLoadedLock);
+            ::CloseHandle(hEvent);
+            return false;
+        }
 
         ::FlushInstructionCache(::GetCurrentProcess(), nullptr, 0);
         ::Sleep(20);
+
+        Aoi::Log(App::Logger(), L"Waiting for Unity...");
+        const DWORD waitResult = ::WaitForSingleObject(hEvent, (DWORD)timeoutMs);
+
+        ::AcquireSRWLockExclusive(&g_UnityLoadedLock);
+        g_UnityLoadedEvent = nullptr;
+        g_UnityLoadedPending.store(false, std::memory_order_release);
+        ::ReleaseSRWLockExclusive(&g_UnityLoadedLock);
+        ::CloseHandle(hEvent);
+
+        Hooks::Disable(g_RuntimeInvokeHook);
+
+        if (waitResult != WAIT_OBJECT_0)
+        {
+            Aoi::LogError(App::Logger(), L"Timed out waiting for Unity initialization");
+            return false;
+        }
+
         return true;
     }
 
     // Extension point: install game-specific Unity hooks here.
-    bool HookGameFuncs()
+    bool InstallGameHooks()
     {
-        Hax::LogDebug(G->Logger, L"No game-specific hooks configured.");
+        Aoi::LogDebug(App::Logger(), L"No game-specific hooks configured.");
         return true;
     }
 }

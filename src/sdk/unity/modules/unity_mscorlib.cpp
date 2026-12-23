@@ -1,14 +1,14 @@
-#define HAX_UNITY_INCLUDE_UVM
-#include "hax_unity_mscorlib.h"
+#define AOI_UNITY_INCLUDE_UVM
+#include "unity_mscorlib.h"
 
 #define WIN32_LEAN_AND_MEAN
 #include <Windows.h>
 #include <TlHelp32.h>
 #include <bit>
 
-namespace Hax::Unity
+namespace Aoi::Unity
 {
-    extern Hax::LogFile* g_Logger;
+    extern Aoi::LogFile* g_Logger;
     extern bool g_ICallsReturnHandle;
 }
 
@@ -103,7 +103,7 @@ namespace System
 
     Assembly Assembly::Load(const char* assemblyString)
     {
-        static Hax::HashMap<const char*, UvmReflectionAssembly*> s_Cache;
+        static Aoi::HashMap<const char*, UvmReflectionAssembly*> s_Cache;
 
         UvmReflectionAssembly*& cached = s_Cache.FindOrAdd(assemblyString);
 
@@ -118,7 +118,7 @@ namespace System
             UvmString* str = uvm_string_new_len(assemblyString, (uint32_t)strlen(assemblyString));
             void* result = nullptr;
 
-            if (Hax::Unity::IsMono())
+            if (Aoi::Unity::IsMono())
             {
                 void* evidence = null;
                 MonoError err{};
@@ -129,7 +129,7 @@ namespace System
                 result = s_ICall(str, nullptr, nullptr);
             }
 
-            cached = Hax::Unity::g_ICallsReturnHandle ? *(UvmReflectionAssembly**)result : (UvmReflectionAssembly*)result;
+            cached = Aoi::Unity::g_ICallsReturnHandle ? *(UvmReflectionAssembly**)result : (UvmReflectionAssembly*)result;
         }
 
         return std::bit_cast<Assembly>(cached);
@@ -144,7 +144,7 @@ namespace System
         UvmClass* klass = uvm_class_from_name(uvmImage, namespaze, name);
         if (klass == nullptr)
         {
-            HAX_PANIC(!assertOnError, Hax::Unity::g_Logger, L"Class %hs.%hs not found", namespaze, name);
+            AOI_PANIC(!assertOnError, Aoi::Unity::g_Logger, L"Class %hs.%hs not found", namespaze, name);
             return null;
         }
 
@@ -161,12 +161,12 @@ namespace System
     Type Type::GetType(const char* assembly, const char* namespaze, const char* name, bool assertOnError)
     {
         UvmImage* img = nullptr;
-        if (Hax::Unity::IsMono())
+        if (Aoi::Unity::IsMono())
         {
             UvmReflectionAssembly* refAssembly = std::bit_cast<UvmReflectionAssembly*>(Assembly::Load(assembly));
             if (refAssembly == null)
             {
-                HAX_PANIC(!assertOnError, Hax::Unity::g_Logger, L"Assembly %hs not found", assembly);
+                AOI_PANIC(!assertOnError, Aoi::Unity::g_Logger, L"Assembly %hs not found", assembly);
                 return null;
             }
             img = uvm_assembly_get_image(refAssembly->UvmAssembly);
@@ -176,7 +176,7 @@ namespace System
             UvmAssembly* uvmAssembly = uvm_assembly_find(assembly);
             if (uvmAssembly == nullptr)
             {
-                HAX_PANIC(!assertOnError, Hax::Unity::g_Logger, L"Assembly %hs not found", assembly);
+                AOI_PANIC(!assertOnError, Aoi::Unity::g_Logger, L"Assembly %hs not found", assembly);
                 return null;
             }
             img = uvm_assembly_get_image(uvmAssembly);
@@ -185,7 +185,7 @@ namespace System
         UvmClass* klass = uvm_class_from_name(img, namespaze, name);
         if (klass == nullptr)
         {
-            HAX_PANIC(!assertOnError, Hax::Unity::g_Logger, L"Class %hs.%hs not found", namespaze, name);
+            AOI_PANIC(!assertOnError, Aoi::Unity::g_Logger, L"Class %hs.%hs not found", namespaze, name);
             return null;
         }
 
@@ -201,7 +201,7 @@ namespace System
         static Func s_ICall = (Func)uvm_lookup_internal_call(uvm_class_get_method_from_name(uvm_runtime_type_handle_get_class(), "GetAssembly", {}));
 
         void* result;
-        if (Hax::Unity::IsMono())
+        if (Aoi::Unity::IsMono())
         {
             MonoError err{};
             result = s_ICall(&m_Ptr, &err);
@@ -209,7 +209,7 @@ namespace System
         else
             result = s_ICall(m_Ptr, nullptr);
 
-        return Hax::Unity::g_ICallsReturnHandle ? *(System::Assembly*)result : std::bit_cast<System::Assembly>(result);
+        return Aoi::Unity::g_ICallsReturnHandle ? *(System::Assembly*)result : std::bit_cast<System::Assembly>(result);
     }
 
     const char* Type::Name() const
@@ -262,7 +262,7 @@ namespace System
         UvmField* field = uvm_class_get_field_from_name(klass, name);
         UvmReflectionField* refField = uvm_field_get_object(field);
 
-        HAX_PANIC(!assertOnError || refField != nullptr, Hax::Unity::g_Logger, L"Field %hs.%hs not found", uvm_class_get_name(klass), name);
+        AOI_PANIC(!assertOnError || refField != nullptr, Aoi::Unity::g_Logger, L"Field %hs.%hs not found", uvm_class_get_name(klass), name);
 
         return std::bit_cast<FieldInfo>(refField);
     }
@@ -275,7 +275,7 @@ namespace System
         UvmMethod* method = uvm_class_get_method_from_name(klass, name, sig);
         UvmReflectionMethod* refMethod = uvm_method_get_object(method);
 
-        HAX_PANIC(!assertOnError || refMethod != nullptr, Hax::Unity::g_Logger, L"Method %hs.%hs not found", uvm_class_get_name(klass), name);
+        AOI_PANIC(!assertOnError || refMethod != nullptr, Aoi::Unity::g_Logger, L"Method %hs.%hs not found", uvm_class_get_name(klass), name);
 
         return std::bit_cast<MethodInfo>(refMethod);
     }
@@ -327,12 +327,12 @@ namespace System
         throw ArgumentOutOfRangeException::New();
     }
 
-    String String::New(Hax::StringView str)
+    String String::New(Aoi::StringView str)
     {
         return std::bit_cast<String>(uvm_string_new_len(str.begin(), (uint32_t)str.Length()));
     }
 
-    String String::New(Hax::WStringView str)
+    String String::New(Aoi::WStringView str)
     {
         return std::bit_cast<String>(uvm_string_new_utf16(str.begin(), (uint32_t)str.Length()));
     }
@@ -348,7 +348,7 @@ namespace System
         return (m_UvmString == o.m_UvmString) || (o.m_UvmString != nullptr && m_UvmString != nullptr && m_UvmString->Length == o.m_UvmString->Length && wcsncmp(m_UvmString->Chars, o.m_UvmString->Chars, (size_t)m_UvmString->Length) == 0);
     }
 
-    bool String::operator==(Hax::WStringView o) const
+    bool String::operator==(Aoi::WStringView o) const
     {
         return m_UvmString != nullptr && (m_UvmString->Length == (int)o.Length() && wcsncmp(m_UvmString->Chars, o.Data(), (size_t)m_UvmString->Length) == 0);
     }
@@ -370,14 +370,14 @@ namespace System
         return s_Empty;
     }
 
-    bool String::StartsWith(Hax::WStringView prefix) const
+    bool String::StartsWith(Aoi::WStringView prefix) const
     {
-        return ToHaxView().StartsWith(prefix);
+        return ToView().StartsWith(prefix);
     }
 
-    bool String::EndsWith(Hax::WStringView postfix) const
+    bool String::EndsWith(Aoi::WStringView postfix) const
     {
-        return ToHaxView().EndsWith(postfix);
+        return ToView().EndsWith(postfix);
     }
 
     bool String::Contains(const wchar_t* s) const
@@ -511,7 +511,7 @@ namespace System
     {
         THROW_IF_NULL();
 
-        HAX_ASSERT(IsVirtual());
+        AOI_ASSERT(IsVirtual());
 
         if (obj == null)
             return null;
@@ -623,9 +623,9 @@ namespace System
         UvmField* uvmField = (UvmField*)m_UvmReflectionField->m_UvmField;
         uint32_t offset = uvm_field_get_offset(uvmField);
 
-        HAX_ASSERT(IsStatic());
-        HAX_ASSERT(!IsLiteral());
-        HAX_ASSERT(offset != (uint32_t)-1);
+        AOI_ASSERT(IsStatic());
+        AOI_ASSERT(!IsLiteral());
+        AOI_ASSERT(offset != (uint32_t)-1);
 
         UvmClass* klass = uvm_field_get_parent(uvmField);
         return (char*)uvm_class_get_static_field_data(klass) + offset;
@@ -635,7 +635,7 @@ namespace System
     {
         THROW_IF_NULL();
 
-        HAX_ASSERT(IsStatic());
+        AOI_ASSERT(IsStatic());
 
         uvm_field_static_get_value((UvmField*)m_UvmReflectionField->m_UvmField, out);
     }
@@ -702,39 +702,39 @@ namespace System
         UInt32* Out; 
     };
 
-    static Hax::Vector<System::TypeRequest>& GetTypeRequests()
+    static Aoi::Vector<System::TypeRequest>& GetTypeRequests()
     {
-        static Hax::Vector<System::TypeRequest> s_Vector;
+        static Aoi::Vector<System::TypeRequest> s_Vector;
         return s_Vector;
     }
 
-    static Hax::Vector<System::MethodRequest>& GetMethodRequests()
+    static Aoi::Vector<System::MethodRequest>& GetMethodRequests()
     {
-        static Hax::Vector<System::MethodRequest> s_Vector;
+        static Aoi::Vector<System::MethodRequest> s_Vector;
         return s_Vector;
     }
 
-    static Hax::Vector<System::MethodWrapperRequest>& GetMethodWrapperRequests()
+    static Aoi::Vector<System::MethodWrapperRequest>& GetMethodWrapperRequests()
     {
-        static Hax::Vector<System::MethodWrapperRequest> s_Vector;
+        static Aoi::Vector<System::MethodWrapperRequest> s_Vector;
         return s_Vector;
     }
 
-    static Hax::Vector<System::FieldOffsetRequest>& GetFieldOffsetRequests()
+    static Aoi::Vector<System::FieldOffsetRequest>& GetFieldOffsetRequests()
     {
-        static Hax::Vector<System::FieldOffsetRequest> s_Vector;
+        static Aoi::Vector<System::FieldOffsetRequest> s_Vector;
         return s_Vector;
     }
 
-    static Hax::Vector<System::StaticFieldRequest>& GetStaticFieldRequests()
+    static Aoi::Vector<System::StaticFieldRequest>& GetStaticFieldRequests()
     {
-        static Hax::Vector<System::StaticFieldRequest> s_Vector;
+        static Aoi::Vector<System::StaticFieldRequest> s_Vector;
         return s_Vector;
     }
 
-    static Hax::Vector<System::EnumRequest>& GetEnumRequests()
+    static Aoi::Vector<System::EnumRequest>& GetEnumRequests()
     {
-        static Hax::Vector<System::EnumRequest> s_Vector;
+        static Aoi::Vector<System::EnumRequest> s_Vector;
         return s_Vector;
     }
 
@@ -753,7 +753,7 @@ namespace System
         for (EnumRequest& request : GetEnumRequests())
         {
             System::FieldInfo field = request.Type->GetField(request.Name, true);
-            HAX_ASSERT(field.IsLiteral());
+            AOI_ASSERT(field.IsLiteral());
             field.GetStaticValue(request.Out);
         }
     }
@@ -845,7 +845,7 @@ namespace System
 // Internal
 namespace System::Internal
 {
-    Hax::Vector<void*> g_BoxesPool;
+    Aoi::Vector<void*> g_BoxesPool;
 
     void* UvmMethodGetThunk(void* uvmMethod)
     {
@@ -869,12 +869,12 @@ namespace System::Internal
 
     size_t CreateBoxPool(Type type)
     {
-        g_BoxesPool.Reserve(HAX_UNITY_BOX_POOL_SIZE * 25);
+        g_BoxesPool.Reserve(AOI_UNITY_BOX_POOL_SIZE * 25);
         size_t poolOffset = g_BoxesPool.Size();
 
         UvmClass* klass = uvm_class_from_system_type(std::bit_cast<UvmReflectionType*>(type));
 
-        for (size_t i = 0; i < HAX_UNITY_BOX_POOL_SIZE; ++i)
+        for (size_t i = 0; i < AOI_UNITY_BOX_POOL_SIZE; ++i)
         {
             UvmObject* object = uvm_object_new(klass);
             uvm_gchandle_new(object, true);
