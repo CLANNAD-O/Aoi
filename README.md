@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  A clean, lightweight native DirectX 11 overlay skeleton for <strong>Unity (Mono / IL2CPP)</strong> games,<br>
+  A clean, lightweight native DirectX 11 / DirectX 12 overlay skeleton for <strong>Unity (Mono / IL2CPP)</strong> games,<br>
   made by <strong>CLANNAD-O</strong> as a minimal starting point for experiments and tools.
 </p>
 
@@ -22,9 +22,9 @@
 
 ## About
 
-Aoi compiles to a single x64 proxy DLL (`dwmapi.dll`) with a custom DirectX 11
-overlay, Win32 input/cursor interception, unified `SafetyHook` inline hooking
-(fetched via CMake `FetchContent`), and a compact internal C++ SDK that
+Aoi compiles to a single x64 proxy DLL (`dwmapi.dll`) with a custom DirectX 11 / DirectX 12
+overlay (auto-detected at runtime), Win32 input/cursor interception, unified `SafetyHook`
+inline hooking (fetched via CMake `FetchContent`), and a compact internal C++ SDK that
 automatically adapts at runtime to both **Mono** and **IL2CPP** Unity runtimes.
 All game-specific features and assets have been stripped out so the repository
 stays minimal and focused.
@@ -33,13 +33,13 @@ stays minimal and focused.
 
 | Area | Included |
 | --- | --- |
-| Proxy Entry | `dwmapi.dll` export forwarding to the system library (`src/dllmain.cpp`) |
+| Proxy Entry | Configurable proxy DLL export forwarding (`dwmapi.dll` / `version.dll` / `winhttp.dll`) (`src/dllmain.cpp`, `src/proxy_exports.h`) |
 | Hooking | Centralized `Aoi::Hooks` manager built on upstream `SafetyHook` (`src/hooks/hook_manager.*`) |
-| Graphics | D3D11 `Present` / `ResizeBuffers` overlay pipeline with multi-swapchain isolation (`src/hooks/graphics_hooks.*`) |
-| Input | Cursor visibility/clip locking, message blocking, and clean config save on exit (`src/hooks/input_hooks.*`) |
+| Graphics | Auto-detected DX11 & DX12 `Present` / `Present1` / `ResizeBuffers` overlay pipeline with multi-swapchain isolation (`src/hooks/graphics_hooks.*`) |
+| Input | Cursor visibility/clip locking, Win32 / RawInput / XInput blocking, and clean config save on exit (`src/hooks/input_hooks.*`) |
 | Unity Bridge | Runtime auto-detected Mono & IL2CPP bootstrap and reflection SDK (`src/sdk/unity`) |
-| Overlay UI | Custom dark-theme DX11/DirectWrite menu with CJK system font fallback, cursors, and EN / 简体中文 / RU localization |
-| Settings | Menu hotkey, language selector, and background dim in UI (plus `UseConsole` in `aoi.ini`) |
+| Overlay UI | Custom dark-theme DX11/DX12 + DirectWrite menu with CJK system font fallback, cursors, and EN / 简体中文 / RU localization |
+| Settings | Menu hotkey, language selector, background dim, live debug console toggle, and config reload/save (`aoi.ini`) |
 | Extension Point | Empty `InstallGameHooks()` stub in `src/hooks/game_hooks.cpp` and clean tab registry in `src/overlay/menu/menu.cpp` |
 
 ## Project Layout
@@ -53,7 +53,7 @@ src/
 ├── hooks/
 │   ├── hook_manager.h / .cpp   Centralized SafetyHookInline install/disable registry
 │   ├── game_hooks.h / .cpp     Mono / IL2CPP bootstrap & InstallGameHooks() extension point
-│   ├── graphics_hooks.h / .cpp D3D11 Present / ResizeBuffers hooks
+│   ├── graphics_hooks.h / .cpp DX11 / DX12 Present, Present1, ResizeBuffers & Queue hooks
 │   └── input_hooks.h / .cpp    Input, cursor, window message & exit hooks
 ├── overlay/
 │   ├── overlay.h / .cpp        Hotkey toggle, dim layer, fonts & menu dispatch
@@ -64,7 +64,7 @@ src/
 │       └── tabs/
 │           ├── tabs.h
 │           └── settings_tab.cpp
-└── sdk/                        Internal DX11 GUI, core utilities & Unity (Mono / IL2CPP) SDK
+└── sdk/                        Internal DX11/DX12 GUI, core utilities & Unity (Mono / IL2CPP) SDK
 
 resources/
 ├── cursors/                    Custom menu cursors
@@ -95,26 +95,37 @@ To uninstall, close the game and remove `dwmapi.dll`, `aoi.ini`, and `aoi.log`.
 - CMake 3.24+ and Git (for fetching `SafetyHook` / `Zydis` on first configure)
 - Visual Studio C++ tools with an x64 MSVC toolset (`v143` or newer)
 
-Build Release x64 from PowerShell:
+Build Release x64 from PowerShell (default proxy: `dwmapi.dll`; also supports `version` and `winhttp`):
 
 ```powershell
 .\build.ps1 -Configuration Release -Platform x64
+.\build.ps1 -Configuration Release -Platform x64 -ProxyDll version
+.\build.ps1 -Configuration Release -Platform x64 -ProxyDll winhttp
 ```
 
 Or invoke CMake directly:
 
 ```powershell
-cmake -S . -B build/cmake -A x64
+cmake -S . -B build/cmake -A x64 -DAOI_PROXY_DLL=dwmapi
 cmake --build build/cmake --config Release --target Aoi --parallel
 ```
 
 The finished DLL appears at:
 
 ```text
-build\Release\bin\dwmapi.dll
+build\Release\bin\<proxy>.dll   # dwmapi.dll (default), version.dll, or winhttp.dll
 ```
 
 Debug builds are available with `-Configuration Debug`.
+
+## Extending Aoi
+
+To build a feature on top of this skeleton:
+
+1. **Add localization keys** in `src/overlay/menu/localization.h` inside `AOI_LOC_LIST(X)`.
+2. **Add persisted settings** to `Aoi::App::Settings` (`src/app.h`) and register them with `Aoi::IniAddEntry(...)` in `SetupConfig()` (`src/app.cpp`).
+3. **Add a menu tab**: implement `DrawMyTab()` under `src/overlay/menu/tabs/`, declare it in `tabs.h`, add the `.cpp` to `CMakeLists.txt`, and append an entry to `g_Tabs` in `src/overlay/menu/menu.cpp`.
+4. **Add Unity hooks**: resolve target methods through `Aoi::Unity` and register them with `Aoi::Hooks::Install(...)` inside `Aoi::GameHooks::InstallGameHooks()` (`src/hooks/game_hooks.cpp`).
 
 ## Responsible Use
 

@@ -429,7 +429,7 @@ namespace Aoi::Gui
 
     FontMetrics         GetFontMetrics(FontHandle hFont, float fontH);
 
-    FontHandle          LoadFont(Span<const uint8>);
+    FontHandle          LoadFont(Span<const uint8> rawData, FontWeight fallbackWeight = FontWeight::Regular);
     FontHandle          LoadSystemFont(const char16* fontFamilyName, FontWeight weight = FontWeight::Regular, bool italic = false);
     void                UnloadFont(FontHandle hFont);
     void                BakeGlyphsInRange(FontHandle hFont, char16 from, char16 to, uint32 size);
@@ -444,6 +444,8 @@ namespace Aoi::Gui
     inline Vector2      GetViewportSize() { return G.ViewportSize; }
     inline Vector2      GetViewportCenter() { return G.ViewportSize / 2.f; }
     inline Rect         GetViewportBounds() { return Rect(Vector2(), G.ViewportSize); }
+    void                RefreshViewportScale();
+    bool                InInternalInputCall();
 
     bool                IsKeyDown(uint8 vk);
     bool                IsKeyJustDown(uint8 vk);
@@ -567,6 +569,7 @@ inline float operator "" _px(unsigned long long val) { return (float)val *  Aoi:
 
 struct IDWriteFactory5;
 struct IDWriteFontFace;
+struct IDWriteFontFamily;
 struct IDWriteInMemoryFontFileLoader;
 struct IDWriteBitmapRenderTarget;
 
@@ -704,6 +707,7 @@ namespace Aoi::Gui
     {
         Vector2     Size;
         Handle      Hwnd;
+        Handle      LastMonitor = 0;
         float       ScaleFactor;
     };
 
@@ -876,11 +880,14 @@ namespace Aoi::Gui
             Texture2D       Texture;
             RectU           DirtyRect;
             uint32          CurX = 2, CurY = 2, LineH;
+            bool            NeedsReset = false;
         } Bitmap;
+
+        std::atomic<bool>   ScaleDirty{ false };
 
         IDWriteFactory5* DWriteFactory;
         IDWriteInMemoryFontFileLoader* DWriteFontFileLoader;
-        IDWriteFontFace* FallbackFontFace;
+        Vector<IDWriteFontFamily*> FallbackFamilies{GeneralAlloc};
 
         Vector<uint8> KeysPressedThisFrame{GeneralAlloc};
         Vector<char16> CharsPressedThisFrame{GeneralAlloc};

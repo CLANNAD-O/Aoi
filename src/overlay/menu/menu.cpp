@@ -33,10 +33,10 @@ namespace Aoi::Menu
         // Fonts
         {
             auto& fonts = Overlay::GetFonts();
-            fonts.SemiBold  = Aoi::Gui::LoadFont(Aoi::Gui::GetResourceData(hMod, IDR_WOFF21, L"WOFF2"));
-            fonts.Bold      = Aoi::Gui::LoadFont(Aoi::Gui::GetResourceData(hMod, IDR_WOFF22, L"WOFF2"));
-            fonts.ExtraBold = Aoi::Gui::LoadFont(Aoi::Gui::GetResourceData(hMod, IDR_WOFF23, L"WOFF2"));
-            fonts.Icons     = Aoi::Gui::LoadFont(Aoi::Gui::GetResourceData(hMod, IDR_WOFF24, L"WOFF2"));
+            fonts.SemiBold  = Aoi::Gui::LoadFont(Aoi::Gui::GetResourceData(hMod, IDR_WOFF21, L"WOFF2"), Aoi::Gui::FontWeight::SemiBold);
+            fonts.Bold      = Aoi::Gui::LoadFont(Aoi::Gui::GetResourceData(hMod, IDR_WOFF22, L"WOFF2"), Aoi::Gui::FontWeight::Bold);
+            fonts.ExtraBold = Aoi::Gui::LoadFont(Aoi::Gui::GetResourceData(hMod, IDR_WOFF23, L"WOFF2"), Aoi::Gui::FontWeight::ExtraBold);
+            fonts.Icons     = Aoi::Gui::LoadFont(Aoi::Gui::GetResourceData(hMod, IDR_WOFF24, L"WOFF2"), Aoi::Gui::FontWeight::Regular);
         }
 
         // Mouse textures

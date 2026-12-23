@@ -6,6 +6,9 @@ param(
     [ValidateSet('x64')]
     [string] $Platform = 'x64',
 
+    [ValidateSet('dwmapi', 'version', 'winhttp')]
+    [string] $ProxyDll = 'dwmapi',
+
     [switch] $Rebuild,
     [switch] $Clean,
     [switch] $Reconfigure,
@@ -116,6 +119,7 @@ Write-Host "Source       : $projectRoot"
 Write-Host "Build dir    : $buildDir"
 Write-Host "Configuration: $Configuration"
 Write-Host "Platform     : $Platform"
+Write-Host "Proxy DLL    : $ProxyDll.dll"
 if (-not $NoLog) { Write-Host "Log file     : $logFile" }
 Write-Host ('-' * 60)
 
@@ -136,21 +140,29 @@ function Invoke-CMakeStep {
 }
 
 $cacheFile = Join-Path $buildDir 'CMakeCache.txt'
+$cachedProxy = $null
+if (Test-Path $cacheFile) {
+    $proxyLine = Select-String -Path $cacheFile -Pattern '^AOI_PROXY_DLL:STRING=(.+)$' -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($proxyLine) { $cachedProxy = $proxyLine.Matches[0].Groups[1].Value.Trim().ToLowerInvariant() }
+}
+
 if ($Reconfigure -and (Test-Path $buildDir)) {
     Remove-Item -Recurse -Force $cacheFile -ErrorAction SilentlyContinue
 }
 
-if ($Reconfigure -or -not (Test-Path $cacheFile)) {
+$proxyChanged = ($cachedProxy -ne $ProxyDll.ToLowerInvariant())
+if ($Reconfigure -or -not (Test-Path $cacheFile) -or $proxyChanged) {
     if ($useNinja) {
         Invoke-CMakeStep -Arguments @(
             '-S', $projectRoot,
             '-B', $buildDir,
             '-G', 'Ninja Multi-Config',
             '-DCMAKE_C_COMPILER=cl',
-            '-DCMAKE_CXX_COMPILER=cl'
+            '-DCMAKE_CXX_COMPILER=cl',
+            "-DAOI_PROXY_DLL=$ProxyDll"
         )
     } else {
-        Invoke-CMakeStep -Arguments @('-S', $projectRoot, '-B', $buildDir, '-A', $Platform)
+        Invoke-CMakeStep -Arguments @('-S', $projectRoot, '-B', $buildDir, '-A', $Platform, "-DAOI_PROXY_DLL=$ProxyDll")
     }
 }
 
@@ -172,7 +184,7 @@ Write-Host ('-' * 60)
 Write-Host ("Elapsed      : {0:N2}s" -f $sw.Elapsed.TotalSeconds)
 
 if ($script:stepExit -eq 0) {
-    $dll = Join-Path $projectRoot ("build\$Configuration\bin\dwmapi.dll")
+    $dll = Join-Path $projectRoot ("build\$Configuration\bin\$ProxyDll.dll")
     if (-not $Clean -and (Test-Path $dll)) {
         $size = (Get-Item $dll).Length / 1KB
         Write-Host ("Output       : {0} ({1:N1} KB)" -f $dll, $size) -ForegroundColor Green

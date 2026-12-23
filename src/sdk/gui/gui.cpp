@@ -50,6 +50,7 @@ namespace Aoi::Gui
     {
         IDWriteFontFace* FontFace;
         WoffLoader* WoffLoader;
+        Vector<IDWriteFontFace*> FallbackFaces;
         HashMap<Pair<char16, uint32>, Glyph> Glyphs;
         HashMap<Pair<char16, char16>, float> Kernings;
 
@@ -66,17 +67,37 @@ namespace Aoi::Gui
     static void InitKeyNames();
     static void ProcessWndMsgs(Context& ctx);
     static void ResetLayer(Layer& layer);
+    static void ResetFontAtlas(Context& ctx);
+    static void PopulateFontFallbacks(Font& font, FontWeight weight);
     static void UpdateViewportSize(Viewport& viewport);
     static void UpdateViewportScale(Viewport& viewport);
     static void UpdateWheelScroll(size_t id, ContainerState& state, float maxHeight, float maxOffset);
     static bool UpdateMouseIcon();
     static void UpdateKeyboardInputs();
     static Vector2 AddGlyphToLayer(Layer& layer, Glyph& glyph, const Vector2& pos, float size, const GlyphParams& params = {});
-    static FontHandle LoadWoffFont(Span<const uint8> rawData);
+    static FontHandle LoadWoffFont(Span<const uint8> rawData, FontWeight fallbackWeight);
 
     Context* g_Context;
     std::atomic<bool> g_Initialized{ false };
     static Aoi::String g_KeyToName[256];
+    static thread_local int t_InternalInputDepth = 0;
+
+    struct InternalInputScope
+    {
+        InternalInputScope()  { ++t_InternalInputDepth; }
+        ~InternalInputScope() { --t_InternalInputDepth; }
+    };
+
+    bool InInternalInputCall()
+    {
+        return t_InternalInputDepth > 0;
+    }
+
+    void RefreshViewportScale()
+    {
+        if (g_Initialized.load(std::memory_order_acquire) && g_Context != nullptr)
+            g_Context->ScaleDirty.store(true, std::memory_order_release);
+    }
 
     void BeginFrame()
     {
@@ -113,6 +134,9 @@ namespace Aoi::Gui
             Viewport& viewport = g_Context->Viewport;
             UpdateViewportSize(viewport);
         }
+
+        if (g_Context->Bitmap.NeedsReset)
+            ResetFontAtlas(*g_Context);
 
         {
             g_Context->LayerStack.Clear();
@@ -219,11 +243,12 @@ namespace Aoi::Gui
         g_Context->Backend->DestroyTexture(g_Context->Bitmap.Texture);
         Free(g_Context->FontAlloc, g_Context->Bitmap.Pixels);
 
-        if (g_Context->FallbackFontFace != nullptr)
+        for (IDWriteFontFamily* family : g_Context->FallbackFamilies)
         {
-            g_Context->FallbackFontFace->Release();
-            g_Context->FallbackFontFace = nullptr;
+            if (family != nullptr)
+                family->Release();
         }
+        g_Context->FallbackFamilies.ClearFree();
 
         g_Context->DWriteFactory->UnregisterFontFileLoader(g_Context->DWriteFontFileLoader);
         g_Context->DWriteFontFileLoader->Release();
@@ -366,6 +391,13 @@ namespace Aoi::Gui
             case WM_SYSKEYDOWN:
             case WM_SYSKEYUP:
             case WM_CHAR:
+            case WM_KILLFOCUS:
+            case WM_CAPTURECHANGED:
+            case WM_ACTIVATEAPP:
+            case WM_DISPLAYCHANGE:
+#ifdef WM_DPICHANGED
+            case WM_DPICHANGED:
+#endif
                 g_Context->WndMsgQueue.Write(newMsg);
         }
 
@@ -1341,7 +1373,7 @@ namespace Aoi::Gui
         return font.CapHeight * fontH;
     }
 
-    FontHandle LoadFont(Span<const uint8> rawData)
+    FontHandle LoadFont(Span<const uint8> rawData, FontWeight fallbackWeight)
     {
         AOI_ASSERT(g_Context != nullptr);
         IDWriteFactory5* factory = g_Context->DWriteFactory;
@@ -1349,7 +1381,7 @@ namespace Aoi::Gui
 
         DWRITE_CONTAINER_TYPE containerType = factory->AnalyzeContainerType(rawData.Data(), (UINT32)rawData.Size());
         if (containerType == DWRITE_CONTAINER_TYPE_WOFF || containerType == DWRITE_CONTAINER_TYPE_WOFF2)
-            return LoadWoffFont(rawData);
+            return LoadWoffFont(rawData, fallbackWeight);
 
         ComPtr<IDWriteFontFile> pFontFile = nullptr;
         HRESULT res = loader->CreateInMemoryFontFileReference(factory, rawData.Data(), (UINT32)rawData.Size(), nullptr, &pFontFile);
@@ -1371,6 +1403,7 @@ namespace Aoi::Gui
         newFont->CapHeight = metrics.capHeight * invEm;
         newFont->LineHeight = (metrics.ascent + metrics.descent + metrics.lineGap) * invEm;
         newFont->DesignUnitsPerEm =  (float)metrics.designUnitsPerEm;
+        PopulateFontFallbacks(*newFont, fallbackWeight);
 
         g_Context->Fonts.PushBack(newFont);
         return (FontHandle)(g_Context->Fonts.Size() - 1);
@@ -1392,7 +1425,7 @@ namespace Aoi::Gui
         ULONG                       m_RefCount = 1;
     };
 
-    static FontHandle LoadWoffFont(Span<const uint8> rawData)
+    static FontHandle LoadWoffFont(Span<const uint8> rawData, FontWeight fallbackWeight)
     {
         AOI_ASSERT(g_Context != nullptr);
         IDWriteFactory5* factory = g_Context->DWriteFactory;
@@ -1432,6 +1465,7 @@ namespace Aoi::Gui
         newFont->LineHeight = (metrics.ascent + metrics.descent + metrics.lineGap) * invEm;
         newFont->DesignUnitsPerEm =  (float)metrics.designUnitsPerEm;
         newFont->WoffLoader = loader;
+        PopulateFontFallbacks(*newFont, fallbackWeight);
 
         g_Context->Fonts.PushBack(newFont);
         return (FontHandle)(g_Context->Fonts.Size() - 1);
@@ -1476,6 +1510,7 @@ namespace Aoi::Gui
         newFont->CapHeight = (float)metrics.capHeight * invEm;
         newFont->LineHeight = (float)(metrics.ascent + metrics.descent + metrics.lineGap) * invEm;
         newFont->DesignUnitsPerEm = (float)metrics.designUnitsPerEm;
+        PopulateFontFallbacks(*newFont, weight);
 
         pFont->Release();
         pFamily->Release();
@@ -1492,6 +1527,13 @@ namespace Aoi::Gui
         if (Font*& font = g_Context->Fonts[(size_t)hFont])
         {
             font->Glyphs.ClearFree();
+            font->Kernings.ClearFree();
+            for (IDWriteFontFace* fallback : font->FallbackFaces)
+            {
+                if (fallback != nullptr)
+                    fallback->Release();
+            }
+            font->FallbackFaces.ClearFree();
             font->FontFace->Release();
             if (font->WoffLoader) font->WoffLoader->Release();
             Delete(g_Context->FontAlloc, font);
@@ -1532,14 +1574,21 @@ namespace Aoi::Gui
         uint16 glyphIndex = 0;
         face->GetGlyphIndices(&codePoint, 1, &glyphIndex);
 
-        if (glyphIndex == 0 && g_Context->FallbackFontFace != nullptr)
+        if (glyphIndex == 0)
         {
-            uint16 fallbackIndex = 0;
-            g_Context->FallbackFontFace->GetGlyphIndices(&codePoint, 1, &fallbackIndex);
-            if (fallbackIndex != 0)
+            for (IDWriteFontFace* fallbackFace : font.FallbackFaces)
             {
-                face = g_Context->FallbackFontFace;
-                glyphIndex = fallbackIndex;
+                if (fallbackFace == nullptr)
+                    continue;
+
+                uint16 fallbackIndex = 0;
+                fallbackFace->GetGlyphIndices(&codePoint, 1, &fallbackIndex);
+                if (fallbackIndex != 0)
+                {
+                    face = fallbackFace;
+                    glyphIndex = fallbackIndex;
+                    break;
+                }
             }
         }
 
@@ -1551,31 +1600,33 @@ namespace Aoi::Gui
 
         IDWriteGlyphRunAnalysis* analysis = nullptr;
         IDWriteFactory2* factory2 = nullptr;
-        g_Context->DWriteFactory->QueryInterface(__uuidof(IDWriteFactory2), (void**)&factory2);
-
-        factory2->CreateGlyphRunAnalysis
-        (
-            &run,
-            nullptr,
-            DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC, 
-            DWRITE_MEASURING_MODE_NATURAL,
-            DWRITE_GRID_FIT_MODE_DISABLED,
-            DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE,
-            0.0f, 0.0f,
-            &analysis
-        );
-
-        factory2->Release();
+        HRESULT hr = g_Context->DWriteFactory->QueryInterface(__uuidof(IDWriteFactory2), (void**)&factory2);
+        if (SUCCEEDED(hr) && factory2 != nullptr)
+        {
+            hr = factory2->CreateGlyphRunAnalysis
+            (
+                &run,
+                nullptr,
+                DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC, 
+                DWRITE_MEASURING_MODE_NATURAL,
+                DWRITE_GRID_FIT_MODE_DISABLED,
+                DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE,
+                0.0f, 0.0f,
+                &analysis
+            );
+            factory2->Release();
+        }
 
         RECT rect{};
-        analysis->GetAlphaTextureBounds(DWRITE_TEXTURE_ALIASED_1x1, &rect);
+        if (SUCCEEDED(hr) && analysis != nullptr)
+            analysis->GetAlphaTextureBounds(DWRITE_TEXTURE_ALIASED_1x1, &rect);
 
         uint32 w = (uint32)Max(0L, rect.right - rect.left);
         uint32 h = (uint32)Max(0L, rect.bottom - rect.top);
         auto& atlas = g_Context->Bitmap;
 
         bool atlasSpaceOk = true;
-        if (w > 0 && h > 0)
+        if (w > 0 && h > 0 && analysis != nullptr)
         {
             if (atlas.CurX + w + 1 >= kBitmapSize)
             {
@@ -1587,6 +1638,7 @@ namespace Aoi::Gui
             if (atlas.CurY + h + 1 >= kBitmapSize || atlas.CurX + w + 1 >= kBitmapSize)
             {
                 atlasSpaceOk = false;
+                atlas.NeedsReset = true;
                 w = 0;
                 h = 0;
             }
@@ -1647,9 +1699,10 @@ namespace Aoi::Gui
             glyph.UV0 = {};
             glyph.UV1 = {};
         }
-        glyph.Baked = true;
+        glyph.Baked = atlasSpaceOk;
 
-        analysis->Release();
+        if (analysis != nullptr)
+            analysis->Release();
         return glyph;
     }
 
@@ -1833,7 +1886,7 @@ namespace Aoi::Gui
 
 namespace Aoi::Gui
 {
-    static IDWriteFontFace* InitFallbackFontFace(IDWriteFactory5* factory)
+    static void InitFallbackFamilies(IDWriteFactory5* factory, Vector<IDWriteFontFamily*>& outFamilies)
     {
         static const wchar_t* kFallbackFamilies[] =
         {
@@ -1841,12 +1894,13 @@ namespace Aoi::Gui
             L"Microsoft YaHei",
             L"Yu Gothic UI",
             L"Malgun Gothic",
-            L"Segoe UI"
+            L"Segoe UI",
+            L"Segoe UI Symbol"
         };
 
         ComPtr<IDWriteFontCollection> collection;
         if (FAILED(factory->GetSystemFontCollection(&collection)) || collection == nullptr)
-            return nullptr;
+            return;
 
         for (const wchar_t* familyName : kFallbackFamilies)
         {
@@ -1855,20 +1909,51 @@ namespace Aoi::Gui
             if (FAILED(collection->FindFamilyName(familyName, &index, &exists)) || !exists)
                 continue;
 
-            ComPtr<IDWriteFontFamily> family;
-            if (FAILED(collection->GetFontFamily(index, &family)) || family == nullptr)
+            IDWriteFontFamily* family = nullptr;
+            if (SUCCEEDED(collection->GetFontFamily(index, &family)) && family != nullptr)
+                outFamilies.PushBack(family);
+        }
+    }
+
+    static void PopulateFontFallbacks(Font& font, FontWeight weight)
+    {
+        if (g_Context == nullptr)
+            return;
+
+        const DWRITE_FONT_WEIGHT dwriteWeight = static_cast<DWRITE_FONT_WEIGHT>(weight);
+        for (IDWriteFontFamily* family : g_Context->FallbackFamilies)
+        {
+            if (family == nullptr)
                 continue;
 
-            ComPtr<IDWriteFont> font;
-            if (FAILED(family->GetFirstMatchingFont(DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, &font)) || font == nullptr)
+            ComPtr<IDWriteFont> matched;
+            if (FAILED(family->GetFirstMatchingFont(dwriteWeight, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, &matched)) || matched == nullptr)
                 continue;
 
             IDWriteFontFace* face = nullptr;
-            if (SUCCEEDED(font->CreateFontFace(&face)) && face != nullptr)
-                return face;
+            if (SUCCEEDED(matched->CreateFontFace(&face)) && face != nullptr)
+                font.FallbackFaces.PushBack(face);
+        }
+    }
+
+    static void ResetFontAtlas(Context& ctx)
+    {
+        auto& atlas = ctx.Bitmap;
+        memset(atlas.Pixels, 0, (size_t)kBitmapSize * kBitmapSize);
+        atlas.CurX = 2;
+        atlas.CurY = 2;
+        atlas.LineH = 0;
+        atlas.NeedsReset = false;
+        atlas.DirtyRect = { 0, 0, kBitmapSize, kBitmapSize };
+
+        for (Font* font : ctx.Fonts)
+        {
+            if (font != nullptr)
+                font->Glyphs.Clear();
         }
 
-        return nullptr;
+        if (ctx.Logger != nullptr)
+            LogDebug(*ctx.Logger, L"Font atlas full; resetting glyph cache");
     }
 
     static void GenerateGammaLUT(uint8_t* table, float gamma, float contrast)
@@ -1944,7 +2029,7 @@ namespace Aoi::Gui
             res = ctx.DWriteFactory->RegisterFontFileLoader(ctx.DWriteFontFileLoader);
             AOI_ASSERT(SUCCEEDED(res));
 
-            ctx.FallbackFontFace = InitFallbackFontFace(ctx.DWriteFactory);
+            InitFallbackFamilies(ctx.DWriteFactory, ctx.FallbackFamilies);
         }
 
         InitKeyNames();
@@ -2087,16 +2172,19 @@ namespace Aoi::Gui
 
                         if (vk == VK_SHIFT)
                         {
+                            InternalInputScope scope;
                             ctx.KeysData[VK_LSHIFT].Down = (GetKeyState(VK_LSHIFT) & 0x8000) != 0;
                             ctx.KeysData[VK_RSHIFT].Down = (GetKeyState(VK_RSHIFT) & 0x8000) != 0;
                         }
                         else if (vk == VK_CONTROL)
                         {
+                            InternalInputScope scope;
                             ctx.KeysData[VK_LCONTROL].Down = (GetKeyState(VK_LCONTROL) & 0x8000) != 0;
                             ctx.KeysData[VK_RCONTROL].Down = (GetKeyState(VK_RCONTROL) & 0x8000) != 0;
                         }
                         else if (vk == VK_MENU)
                         {
+                            InternalInputScope scope;
                             ctx.KeysData[VK_LMENU].Down = (GetKeyState(VK_LMENU) & 0x8000) != 0;
                             ctx.KeysData[VK_RMENU].Down = (GetKeyState(VK_RMENU) & 0x8000) != 0;
                         }
@@ -2106,6 +2194,24 @@ namespace Aoi::Gui
                 case WM_CHAR:
                     if (vk >= 32)
                         ctx.CharsPressedThisFrame.PushBack((char16)vk);
+                    break;
+                case WM_KILLFOCUS:
+                case WM_CAPTURECHANGED:
+                case WM_ACTIVATEAPP:
+                    if (msg != WM_ACTIVATEAPP || message.WParam == FALSE)
+                    {
+                        mouse.LmbDown = false;
+                        mouse.DownDuration = -1.f;
+                        for (uint32 vkIdx = 0; vkIdx < 256; ++vkIdx)
+                            ctx.KeysData[vkIdx].Down = false;
+                    }
+                    break;
+                case WM_DISPLAYCHANGE:
+#ifdef WM_DPICHANGED
+                case WM_DPICHANGED:
+#endif
+                    UpdateViewportScale(ctx.Viewport);
+                    break;
             }
         }
     }
@@ -2130,12 +2236,21 @@ namespace Aoi::Gui
     {
         RECT rect = {};
         ::GetClientRect((HWND)viewport.Hwnd, &rect);
-        viewport.Size = Vector2((float)(rect.right - rect.left), (float)(rect.bottom - rect.top));
+        const Vector2 newSize((float)(rect.right - rect.left), (float)(rect.bottom - rect.top));
+        const bool sizeChanged = (newSize != viewport.Size);
+        viewport.Size = newSize;
+
+        HMONITOR monitor = ::MonitorFromWindow((HWND)viewport.Hwnd, MONITOR_DEFAULTTONEAREST);
+        const bool monitorChanged = ((Handle)monitor != viewport.LastMonitor);
+        const bool scaleDirty = (g_Context != nullptr) && g_Context->ScaleDirty.exchange(false, std::memory_order_acq_rel);
+        if (sizeChanged || monitorChanged || scaleDirty)
+            UpdateViewportScale(viewport);
     }
 
     static void UpdateViewportScale(Viewport& viewport)
     {
         HMONITOR handle = ::MonitorFromWindow((HWND)viewport.Hwnd, MONITOR_DEFAULTTONEAREST);
+        viewport.LastMonitor = (Handle)handle;
         MONITORINFO mi;
         mi.cbSize = sizeof(mi);
         if (::GetMonitorInfo(handle, &mi))

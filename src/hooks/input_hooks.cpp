@@ -6,6 +6,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <Xinput.h>
 
 namespace Aoi::InputHooks
 {
@@ -19,12 +20,30 @@ namespace Aoi::InputHooks
         SafetyHookInline      g_GetAsyncKeyStateHook;
         SafetyHookInline      g_GetKeyStateHook;
         SafetyHookInline      g_GetKeyboardStateHook;
+        SafetyHookInline      g_GetRawInputDataHook;
+        SafetyHookInline      g_GetRawInputBufferHook;
         SafetyHookInline      g_PeekMessageAHook;
         SafetyHookInline      g_PeekMessageWHook;
         SafetyHookInline      g_GetMessageAHook;
         SafetyHookInline      g_GetMessageWHook;
         SafetyHookInline      g_TerminateProcessHook;
         SafetyHookInline      g_ExitProcessHook;
+
+        struct XInputHookSlot
+        {
+            const wchar_t*    DllName = nullptr;
+            SafetyHookInline  StateHook;
+            SafetyHookInline  StateExHook;
+            std::atomic<bool> Hooked{ false };
+        };
+
+        SRWLOCK               g_XInputLock = SRWLOCK_INIT;
+        XInputHookSlot        g_XInputSlots[3] =
+        {
+            { L"xinput1_4.dll" },
+            { L"xinput1_3.dll" },
+            { L"xinput9_1_0.dll" },
+        };
 
         std::atomic<bool>     g_MenuVisible{ false };
         std::atomic<bool>     g_ForceCursorVisible{ false };
@@ -40,7 +59,6 @@ namespace Aoi::InputHooks
 
         std::atomic<UINT>     g_ToggleMenuMsg{ 0 };
         std::atomic<HWND>     g_GameWndHandle{ nullptr };
-        std::atomic<DWORD>    g_RenderThreadId{ 0 };
 
         uint64_t PackPoint(POINT pt)
         {
@@ -59,11 +77,60 @@ namespace Aoi::InputHooks
         bool ShouldBlockGameInput()
         {
             return g_GameInputPrevented.load(std::memory_order_acquire) &&
-                   ::GetCurrentThreadId() != g_RenderThreadId.load(std::memory_order_acquire);
+                   !Aoi::Gui::InInternalInputCall();
+        }
+
+        template <size_t Index, bool IsEx>
+        DWORD WINAPI Hooked_XInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState)
+        {
+            auto& hook = IsEx ? g_XInputSlots[Index].StateExHook : g_XInputSlots[Index].StateHook;
+            DWORD ret = hook.unsafe_stdcall<DWORD, DWORD, XINPUT_STATE*>(dwUserIndex, pState);
+            if (ret == ERROR_SUCCESS && ShouldBlockGameInput() && pState != nullptr)
+                memset(&pState->Gamepad, 0, sizeof(pState->Gamepad));
+            return ret;
+        }
+
+        template <size_t Index>
+        void TryHookXInputSlot()
+        {
+            auto& slot = g_XInputSlots[Index];
+            if (slot.Hooked.load(std::memory_order_acquire))
+                return;
+
+            HMODULE mod = ::GetModuleHandleW(slot.DllName);
+            if (mod == nullptr)
+                return;
+
+            ::AcquireSRWLockExclusive(&g_XInputLock);
+            if (!slot.Hooked.load(std::memory_order_relaxed))
+            {
+                bool anyHooked = false;
+                if (void* proc = ::GetProcAddress(mod, "XInputGetState"))
+                    anyHooked |= Hooks::Install(proc, Hooked_XInputGetState<Index, false>, slot.StateHook, "XInputGetState");
+
+                // Ordinal 100 is undocumented XInputGetStateEx (present in xinput1_4 / xinput1_3).
+                if (void* procEx = ::GetProcAddress(mod, MAKEINTRESOURCEA(100)))
+                    anyHooked |= Hooks::Install(procEx, Hooked_XInputGetState<Index, true>, slot.StateExHook, "XInputGetStateEx");
+
+                if (anyHooked)
+                {
+                    slot.Hooked.store(true, std::memory_order_release);
+                    Aoi::LogDebug(App::Logger(), L"Hooked XInput module: %ls", slot.DllName);
+                }
+            }
+            ::ReleaseSRWLockExclusive(&g_XInputLock);
+        }
+
+        void TryHookLoadedXInput()
+        {
+            TryHookXInputSlot<0>();
+            TryHookXInputSlot<1>();
+            TryHookXInputSlot<2>();
         }
 
         void OpenMenu()
         {
+            TryHookLoadedXInput();
             POINT pos{};
             ::GetCursorPos(&pos);
             g_LockedCursorPosPacked.store(PackPoint(pos), std::memory_order_release);
@@ -132,7 +199,9 @@ namespace Aoi::InputHooks
             ::AcquireSRWLockShared(&g_ClipAreaLock);
             clipArea = g_OrigClipArea;
             ::ReleaseSRWLockShared(&g_ClipAreaLock);
-            ::ClipCursor(clipArea.HasValue() ? &clipArea.Value() : nullptr);
+            const HWND gameWnd = g_GameWndHandle.load(std::memory_order_acquire);
+            const bool isForeground = (gameWnd != nullptr) && (::GetForegroundWindow() == gameWnd);
+            ::ClipCursor((clipArea.HasValue() && isForeground) ? &clipArea.Value() : nullptr);
 
             g_GameInputPrevented.store(false, std::memory_order_release);
             g_CursorPosLocked.store(false, std::memory_order_release);
@@ -264,6 +333,34 @@ namespace Aoi::InputHooks
             return result;
         }
 
+        UINT WINAPI Hooked_GetRawInputData(HRAWINPUT hRawInput, UINT uiCommand, LPVOID pData, PUINT pcbSize, UINT cbSizeHeader)
+        {
+            UINT ret = g_GetRawInputDataHook.unsafe_stdcall<UINT, HRAWINPUT, UINT, LPVOID, PUINT, UINT>(
+                hRawInput, uiCommand, pData, pcbSize, cbSizeHeader);
+
+            if (ShouldBlockGameInput() && uiCommand == RID_INPUT && pData != nullptr && ret != static_cast<UINT>(-1))
+            {
+                if (ret > 0)
+                    memset(pData, 0, ret);
+                if (pcbSize != nullptr)
+                    *pcbSize = 0;
+                return 0;
+            }
+
+            return ret;
+        }
+
+        UINT WINAPI Hooked_GetRawInputBuffer(PRAWINPUT pData, PUINT pcbSize, UINT cbSizeHeader)
+        {
+            UINT ret = g_GetRawInputBufferHook.unsafe_stdcall<UINT, PRAWINPUT, PUINT, UINT>(
+                pData, pcbSize, cbSizeHeader);
+
+            if (ShouldBlockGameInput() && pData != nullptr && ret != static_cast<UINT>(-1))
+                return 0;
+
+            return ret;
+        }
+
         BOOL WINAPI Hooked_PeekMessageA(LPMSG lpMsg, HWND hWnd, UINT wMsgFilterMin, UINT wMsgFilterMax, UINT wRemoveMsg)
         {
             if (!g_PeekMessageAHook.unsafe_stdcall<BOOL, LPMSG, HWND, UINT, UINT, UINT>(lpMsg, hWnd, wMsgFilterMin, wMsgFilterMax, wRemoveMsg))
@@ -347,10 +444,12 @@ namespace Aoi::InputHooks
             { "GetCursorPos",     Hooked_GetCursorPos,     &g_GetCursorPosHook },
             { "ShowCursor",       Hooked_ShowCursor,       &g_ShowCursorHook },
             { "SetCursorPos",     Hooked_SetCursorPos,     &g_SetCursorPosHook },
-            { "GetAsyncKeyState", Hooked_GetAsyncKeyState, &g_GetAsyncKeyStateHook },
-            { "GetKeyState",      Hooked_GetKeyState,      &g_GetKeyStateHook },
-            { "GetKeyboardState", Hooked_GetKeyboardState, &g_GetKeyboardStateHook },
-            { "PeekMessageA",     Hooked_PeekMessageA,     &g_PeekMessageAHook },
+            { "GetAsyncKeyState",  Hooked_GetAsyncKeyState,  &g_GetAsyncKeyStateHook },
+            { "GetKeyState",       Hooked_GetKeyState,       &g_GetKeyStateHook },
+            { "GetKeyboardState",  Hooked_GetKeyboardState,  &g_GetKeyboardStateHook },
+            { "GetRawInputData",   Hooked_GetRawInputData,   &g_GetRawInputDataHook },
+            { "GetRawInputBuffer", Hooked_GetRawInputBuffer, &g_GetRawInputBufferHook },
+            { "PeekMessageA",      Hooked_PeekMessageA,      &g_PeekMessageAHook },
             { "PeekMessageW",     Hooked_PeekMessageW,     &g_PeekMessageWHook },
             { "GetMessageA",      Hooked_GetMessageA,      &g_GetMessageAHook },
             { "GetMessageW",      Hooked_GetMessageW,      &g_GetMessageWHook },
@@ -373,6 +472,8 @@ namespace Aoi::InputHooks
                 return false;
         }
 
+        TryHookLoadedXInput();
+
         return true;
     }
 
@@ -384,11 +485,6 @@ namespace Aoi::InputHooks
     void SetGameWindow(HWND hwnd)
     {
         g_GameWndHandle.store(hwnd, std::memory_order_release);
-    }
-
-    void SetRenderThreadId(DWORD threadId)
-    {
-        g_RenderThreadId.store(threadId, std::memory_order_release);
     }
 
     void RequestToggleMenu()

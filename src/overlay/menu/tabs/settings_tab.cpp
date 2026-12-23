@@ -67,5 +67,41 @@ namespace Aoi::Menu
         Aoi::Gui::Dummy({ 0.f, 0.f });
         Aoi::Gui::EndVertical();
         Aoi::Gui::EndContainer();
+
+        // Column 2
+        Aoi::Gui::Space(spacing);
+        Aoi::Gui::BeginContainer(0, { .W = columnSize.X, .H = columnSize.Y });
+        Aoi::Gui::BeginVertical(spacing);
+        Aoi::Gui::Dummy({ 0.f, 0.f });
+        {
+            BeginPanel(AOI_LINE);
+            PanelHeader(loc[LocKey_DEBUG]);
+            {
+                {
+                    if (ToggleEx(AOI_LINE, settings.UseConsole, loc[LocKey_DebugConsole]))
+                        App::SetUseConsole(settings.UseConsole);
+                }
+
+                HorizontalLine(1_px);
+
+                {
+                    const float btnSpacing = 10_px;
+                    const float btnW = (Aoi::Gui::GetContentRegionAvail().X - btnSpacing) / 2.f;
+                    Aoi::Gui::BeginHorizontal(btnSpacing);
+                    {
+                        if (Button(AOI_LINE, loc[LocKey_ReloadConfig], {}, { .MinW = btnW }))
+                            App::ReloadConfig();
+
+                        if (Button(AOI_LINE, loc[LocKey_SaveConfig], {}, { .MinW = btnW }))
+                            App::SaveConfig();
+                    }
+                    Aoi::Gui::EndHorizontal();
+                }
+            }
+            EndPanel();
+        }
+        Aoi::Gui::Dummy({ 0.f, 0.f });
+        Aoi::Gui::EndVertical();
+        Aoi::Gui::EndContainer();
     }
 }

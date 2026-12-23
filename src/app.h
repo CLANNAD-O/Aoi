@@ -22,6 +22,8 @@ namespace Aoi::App
     Settings&            GetSettings();
     const WStringView*   Loc();
     void                 SetLanguage(Lang lang);
+    void                 SetUseConsole(bool enabled);
+    void                 ReloadConfig();
     void                 SaveConfig();
     void                 SaveAndCloseOnExit();
 }

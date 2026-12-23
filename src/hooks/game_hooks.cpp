@@ -15,6 +15,20 @@ namespace Aoi::GameHooks
         SRWLOCK           g_UnityLoadedLock = SRWLOCK_INIT;
         HANDLE            g_UnityLoadedEvent = nullptr;
 
+        bool IsUnityLifecycleMethod(const char* rawName)
+        {
+            if (rawName == nullptr)
+                return false;
+
+            const Aoi::StringView name(rawName);
+            return name == "Update" ||
+                   name == "FixedUpdate" ||
+                   name == "LateUpdate" ||
+                   name == "Awake" ||
+                   name == "Start" ||
+                   name == "OnEnable";
+        }
+
         void* Hooked_RuntimeInvoke(void* a1, void* a2, void* a3, void* a4)
         {
             void* ret = g_RuntimeInvokeHook.unsafe_call<void*>(a1, a2, a3, a4);
@@ -28,8 +42,7 @@ namespace Aoi::GameHooks
 
                 if (method_get_name != nullptr)
                 {
-                    const char* rawName = method_get_name(a1);
-                    if (rawName != nullptr && Aoi::StringView(rawName) == "Update")
+                    if (IsUnityLifecycleMethod(method_get_name(a1)))
                     {
                         ::AcquireSRWLockExclusive(&g_UnityLoadedLock);
                         if (g_UnityLoadedEvent != nullptr)

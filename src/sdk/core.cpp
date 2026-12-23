@@ -15,7 +15,7 @@ namespace Aoi
         va_end(args);
 
         if (logFile != nullptr)
-            Aoi::LogError(*logFile, msgBuf);
+            Aoi::LogError(*logFile, L"%ls", msgBuf);
 
         char16 finalBuffer[1024];
         ::StringCchPrintfW(finalBuffer, _countof(finalBuffer),
@@ -149,35 +149,57 @@ namespace Aoi
         IniFileSection* activeSection = nullptr;
         while (line < fileEnd)
         {
-            char* lineEnd = line + 1;
+            char* lineEnd = line;
             while (lineEnd < fileEnd && *lineEnd != '\n' && *lineEnd != '\r')
                 ++lineEnd;
             *lineEnd = '\0';
 
-            if (*line == '[' && *(lineEnd - 1) == ']')
+            char* trimmedStart = line;
+            while (trimmedStart < lineEnd && (*trimmedStart == ' ' || *trimmedStart == '\t'))
+                ++trimmedStart;
+            char* trimmedEnd = lineEnd;
+            while (trimmedEnd > trimmedStart && (*(trimmedEnd - 1) == ' ' || *(trimmedEnd - 1) == '\t'))
+                --trimmedEnd;
+            *trimmedEnd = '\0';
+
+            if (trimmedStart < trimmedEnd && *trimmedStart != ';' && *trimmedStart != '#')
             {
-                size_t hash = Hash(line + 1, lineEnd - line - 2);
-                for (IniFileSection* section : iniFile.Sections)
+                if (*trimmedStart == '[' && *(trimmedEnd - 1) == ']')
                 {
-                    if (section->Hash == hash)
+                    activeSection = nullptr;
+                    size_t hash = Hash(trimmedStart + 1, (size_t)(trimmedEnd - trimmedStart - 2));
+                    for (IniFileSection* section : iniFile.Sections)
                     {
-                        activeSection = section;
-                        break;
+                        if (section->Hash == hash)
+                        {
+                            activeSection = section;
+                            break;
+                        }
                     }
                 }
-            }
-
-            char* sep = strchr(line, '=');
-            if (sep && activeSection != nullptr)
-            {
-                *sep = '\0';
-                size_t hash = Hash(line, sep - line);
-                for (IniFileEntry& entry : activeSection->Entries)
+                else if (activeSection != nullptr)
                 {
-                    if (entry.Hash == hash && entry.ReadFn)
+                    char* sep = strchr(trimmedStart, '=');
+                    if (sep != nullptr)
                     {
-                        entry.ReadFn(entry.Data, sep + 1);
-                        break;
+                        char* keyEnd = sep;
+                        while (keyEnd > trimmedStart && (*(keyEnd - 1) == ' ' || *(keyEnd - 1) == '\t'))
+                            --keyEnd;
+                        *keyEnd = '\0';
+
+                        char* valStart = sep + 1;
+                        while (*valStart == ' ' || *valStart == '\t')
+                            ++valStart;
+
+                        size_t hash = Hash(trimmedStart, (size_t)(keyEnd - trimmedStart));
+                        for (IniFileEntry& entry : activeSection->Entries)
+                        {
+                            if (entry.Hash == hash && entry.ReadFn)
+                            {
+                                entry.ReadFn(entry.Data, valStart);
+                                break;
+                            }
+                        }
                     }
                 }
             }
@@ -240,9 +262,47 @@ namespace Aoi
         }
     }
 
+    static_assert(sizeof(SRWLOCK) == sizeof(void*) && alignof(SRWLOCK) == alignof(void*));
+
+    static PSRWLOCK GetLogLock(LogFile& logFile)
+    {
+        return reinterpret_cast<PSRWLOCK>(&logFile.Lock);
+    }
+
+    static void OpenLogConsoleLocked(LogFile& logFile)
+    {
+        if (logFile.hConsole != 0)
+            return;
+
+        if (::GetConsoleWindow() == nullptr)
+            logFile.OwnsConsole = ::AllocConsole() == TRUE;
+
+        if (logFile.OwnsConsole)
+        {
+            if (HWND hConsoleWnd = ::GetConsoleWindow())
+            {
+                if (HMENU hMenu = ::GetSystemMenu(hConsoleWnd, FALSE))
+                    ::DeleteMenu(hMenu, SC_CLOSE, MF_BYCOMMAND);
+            }
+        }
+
+        HANDLE hConsole = ::GetStdHandle(STD_OUTPUT_HANDLE);
+        if (hConsole != nullptr && hConsole != INVALID_HANDLE_VALUE)
+        {
+            logFile.hConsole = (Handle)hConsole;
+
+            FILE* tmp;
+            freopen_s(&tmp, "CONOUT$", "w", stdout);
+            freopen_s(&tmp, "CONOUT$", "w", stderr);
+            freopen_s(&tmp, "CONIN$", "r", stdin);
+
+            ::SetConsoleTitleW(L"Aoi Log Console");
+        }
+    }
+
     void InitLogFile(LogFile& logFile, const char16* fileName, bool useConsole)
     {
-        logFile.hMutex = (Handle)::CreateMutexW(NULL, FALSE, NULL);
+        ::AcquireSRWLockExclusive(GetLogLock(logFile));
 
         wchar_t prevName[MAX_PATH];
         const Aoi::char16* baseName = fileName;
@@ -267,57 +327,73 @@ namespace Aoi
         }
 
         if (useConsole)
+            OpenLogConsoleLocked(logFile);
+
+        ::ReleaseSRWLockExclusive(GetLogLock(logFile));
+    }
+
+    void SetLogConsoleEnabled(LogFile& logFile, bool enabled)
+    {
+        bool shouldFreeConsole = false;
+
+        ::AcquireSRWLockExclusive(GetLogLock(logFile));
+        if (enabled)
         {
-            logFile.OwnsConsole = ::AllocConsole() == TRUE;
-            HANDLE hConsole = ::GetStdHandle(STD_OUTPUT_HANDLE);
-            if (hConsole != INVALID_HANDLE_VALUE)
-            {
-                logFile.hConsole = (Handle)hConsole;
+            OpenLogConsoleLocked(logFile);
+        }
+        else if (logFile.hConsole != 0 || logFile.OwnsConsole)
+        {
+            logFile.hConsole = 0;
+            shouldFreeConsole = logFile.OwnsConsole;
+            logFile.OwnsConsole = false;
+        }
+        ::ReleaseSRWLockExclusive(GetLogLock(logFile));
 
-                FILE* tmp;
-                freopen_s(&tmp, "CONOUT$", "w", stdout);
-                freopen_s(&tmp, "CONOUT$", "w", stderr);
-                freopen_s(&tmp, "CONIN$", "r", stdin);
-
-                ::SetConsoleTitleW(L"Aoi Log Console");
-            }
+        if (shouldFreeConsole)
+        {
+            FILE* tmp;
+            freopen_s(&tmp, "NUL", "w", stdout);
+            freopen_s(&tmp, "NUL", "w", stderr);
+            freopen_s(&tmp, "NUL", "r", stdin);
+            ::FreeConsole();
         }
     }
 
     void CloseLogFile(LogFile& logFile)
     {
-        HANDLE hFile = (HANDLE)logFile.hFile;
-        HANDLE hMutex = (HANDLE)logFile.hMutex;
+        bool shouldFreeConsole = false;
 
+        ::AcquireSRWLockExclusive(GetLogLock(logFile));
+
+        HANDLE hFile = (HANDLE)logFile.hFile;
         if (hFile != nullptr && hFile != INVALID_HANDLE_VALUE)
         {
+            ::FlushFileBuffers(hFile);
             ::CloseHandle(hFile);
             logFile.hFile = 0;
-        }
-
-        if (hMutex != nullptr && hMutex != INVALID_HANDLE_VALUE)
-        {
-            ::CloseHandle(hMutex);
-            logFile.hMutex = 0;
         }
 
         logFile.hConsole = 0;
         if (logFile.OwnsConsole)
         {
-            ::FreeConsole();
+            shouldFreeConsole = true;
             logFile.OwnsConsole = false;
+        }
+
+        ::ReleaseSRWLockExclusive(GetLogLock(logFile));
+
+        if (shouldFreeConsole)
+        {
+            FILE* tmp;
+            freopen_s(&tmp, "NUL", "w", stdout);
+            freopen_s(&tmp, "NUL", "w", stderr);
+            freopen_s(&tmp, "NUL", "r", stdin);
+            ::FreeConsole();
         }
     }
 
     static void LogV(LogFile& logFile, const char16* tag, WORD textCol, const char16* fmt, va_list args)
     {
-        if (logFile.hFile == 0 && logFile.hConsole == 0)
-            return;
-        
-        HANDLE hFile = (HANDLE)logFile.hFile;
-        HANDLE hConsole = (HANDLE)logFile.hConsole;
-        HANDLE hMutex = (HANDLE)logFile.hMutex;
-
         char16 msgBuf[512];
         ::StringCchVPrintfW(msgBuf, _countof(msgBuf), fmt, args);
 
@@ -325,17 +401,19 @@ namespace Aoi
         ::StringCchPrintfW(finalLine, _countof(finalLine), L"[%-7ls:      AOI] %ls\r\n", tag, msgBuf);
         size_t lineLen = ::wcslen(finalLine);
 
-        if (hMutex != nullptr)
-            ::WaitForSingleObject(hMutex, INFINITE);
+        ::AcquireSRWLockExclusive(GetLogLock(logFile));
 
-        if (logFile.hFile != 0)
+        HANDLE hFile = (HANDLE)logFile.hFile;
+        HANDLE hConsole = (HANDLE)logFile.hConsole;
+
+        if (hFile != nullptr && hFile != INVALID_HANDLE_VALUE)
         {
             DWORD written;
             ::WriteFile(hFile, finalLine, (DWORD)(lineLen * sizeof(char16)), &written, 0);
             ::FlushFileBuffers(hFile);
         }
 
-        if (logFile.hConsole != 0)
+        if (hConsole != nullptr && hConsole != INVALID_HANDLE_VALUE)
         {
             CONSOLE_SCREEN_BUFFER_INFO csbi;
             WORD oldAttributes = 0;
@@ -352,8 +430,7 @@ namespace Aoi
                 ::SetConsoleTextAttribute(hConsole, oldAttributes);
         }
 
-        if (hMutex != nullptr)
-            ::ReleaseMutex(hMutex);
+        ::ReleaseSRWLockExclusive(GetLogLock(logFile));
     }
 
     void Log(LogFile& logFile, const char16* fmt, ...)

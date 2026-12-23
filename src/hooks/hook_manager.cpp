@@ -7,6 +7,7 @@ namespace Aoi::Hooks
 {
     namespace
     {
+        SRWLOCK                        g_HooksLock = SRWLOCK_INIT;
         Aoi::Vector<SafetyHookInline*> g_ActiveHooks;
     }
 
@@ -25,8 +26,10 @@ namespace Aoi::Hooks
             return false;
         }
 
+        ::AcquireSRWLockExclusive(&g_HooksLock);
         out = std::move(*res);
         g_ActiveHooks.PushBack(&out);
+        ::ReleaseSRWLockExclusive(&g_HooksLock);
         return true;
     }
 
@@ -44,17 +47,21 @@ namespace Aoi::Hooks
 
     void Disable(SafetyHookInline& hook)
     {
+        ::AcquireSRWLockExclusive(&g_HooksLock);
         (void)hook.disable();
         g_ActiveHooks.FindErase(&hook);
+        ::ReleaseSRWLockExclusive(&g_HooksLock);
     }
 
     void DisableAll()
     {
+        ::AcquireSRWLockExclusive(&g_HooksLock);
         for (SafetyHookInline* hook : g_ActiveHooks)
         {
             if (hook != nullptr)
                 (void)hook->disable();
         }
         g_ActiveHooks.Clear();
+        ::ReleaseSRWLockExclusive(&g_HooksLock);
     }
 }

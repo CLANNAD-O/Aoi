@@ -38,6 +38,35 @@ namespace Aoi::App
             return true;
         }
 
+        bool IsKnownHelperProcess()
+        {
+            wchar_t exePath[MAX_PATH]{};
+            const DWORD length = ::GetModuleFileNameW(nullptr, exePath, (DWORD)_countof(exePath));
+            if (length == 0 || length >= (DWORD)_countof(exePath))
+                return false;
+
+            const wchar_t* baseName = exePath;
+            for (const wchar_t* p = exePath; *p != L'\0'; ++p)
+            {
+                if (*p == L'\\' || *p == L'/')
+                    baseName = p + 1;
+            }
+
+            static constexpr const wchar_t* kIgnoredExes[] =
+            {
+                L"UnityCrashHandler64.exe",
+                L"UnityCrashHandler32.exe",
+                L"CrashReportClient.exe",
+            };
+
+            for (const wchar_t* ignored : kIgnoredExes)
+            {
+                if (::_wcsicmp(baseName, ignored) == 0)
+                    return true;
+            }
+            return false;
+        }
+
         bool WaitForUnityProcess(ULONGLONG timeoutMs)
         {
             const ULONGLONG start = ::GetTickCount64();
@@ -151,6 +180,22 @@ namespace Aoi::App
         g_Loc = g_LocDict[lang];
     }
 
+    void SetUseConsole(bool enabled)
+    {
+        g_Settings.UseConsole = enabled;
+        Aoi::SetLogConsoleEnabled(g_Logger, enabled);
+        Aoi::Log(g_Logger, L"Debug console %ls", enabled ? L"enabled" : L"disabled");
+        Aoi::IniSave(g_Config);
+    }
+
+    void ReloadConfig()
+    {
+        Aoi::IniLoad(g_Config);
+        g_Loc = g_LocDict[g_Settings.Language];
+        Aoi::SetLogConsoleEnabled(g_Logger, g_Settings.UseConsole);
+        Aoi::Log(g_Logger, L"Reloaded config from %ls", g_ConfigPath);
+    }
+
     void SaveConfig()
     {
         Aoi::IniSave(g_Config);
@@ -168,6 +213,9 @@ namespace Aoi::App
 
     void Initialize(HMODULE module)
     {
+        if (IsKnownHelperProcess())
+            return;
+
         if (!WaitForUnityProcess(3000))
             return;
 
@@ -198,8 +246,11 @@ namespace Aoi::App
             return;
         }
 
-        if (!WaitUntil(kTimeoutMs, L"Timed out waiting for d3d11.dll; disabling Aoi", [] { return ::GetModuleHandleW(L"d3d11.dll") != nullptr; }))
+        if (!WaitUntil(kTimeoutMs, L"Timed out waiting for DirectX (d3d11.dll / d3d12.dll); disabling Aoi",
+            [] { return ::GetModuleHandleW(L"d3d11.dll") != nullptr || ::GetModuleHandleW(L"d3d12.dll") != nullptr; }))
         {
+            if (::GetModuleHandleW(L"vulkan-1.dll") != nullptr)
+                Aoi::LogError(g_Logger, L"Detected vulkan-1.dll; Aoi currently supports DirectX 11 / DirectX 12 only");
             AbortInitialization();
             return;
         }

@@ -754,12 +754,13 @@ namespace Aoi
     struct LogFile
     {
         Handle hFile = 0;
-        Handle hMutex = 0;
+        void* Lock = nullptr; // SRWLOCK storage (initialized to SRWLOCK_INIT)
         Handle hConsole = 0;
         bool OwnsConsole = false;
     };
 
     void InitLogFile(LogFile& logFile, const char16* fileName, bool useConsole);
+    void SetLogConsoleEnabled(LogFile& logFile, bool enabled);
     void CloseLogFile(LogFile& logFile);
     void Log(LogFile& logFile, const char16* fmt, ...);
     void LogDebug(LogFile& logFile, const char16* fmt, ...);

@@ -149,6 +149,7 @@ static FARPROC GetUvmProc(const char* procName)
 {
     FARPROC ptr = ::GetProcAddress((HMODULE)Aoi::Unity::GetUvmHandle(), procName);
     AOI_ASSERT(ptr != nullptr);
+    AOI_PANIC(ptr != nullptr, Aoi::Unity::g_Logger, L"Missing required Unity runtime export: %hs", procName);
     return ptr;
 }
 
