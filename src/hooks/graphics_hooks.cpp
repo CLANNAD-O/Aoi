@@ -1,7 +1,7 @@
-#include <src/pch.h>
+#include <pch.h>
 
-#include <src/cheat.h>
-#include <src/overlay/overlay.h>
+#include <cheat.h>
+#include <overlay/overlay.h>
 
 namespace Cheat
 {
@@ -60,17 +60,30 @@ namespace Cheat
         };
 
         const D3D_FEATURE_LEVEL featureLevels[] = { D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_0 };
+        const D3D_DRIVER_TYPE driverTypes[] = { D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP, D3D_DRIVER_TYPE_NULL };
 
         ID3D11Device* device = nullptr;
         ID3D11DeviceContext* context = nullptr;
         IDXGISwapChain* swapChain = nullptr;
 
-        HRESULT result = ::D3D11CreateDeviceAndSwapChain
-        (
-            NULL, D3D_DRIVER_TYPE_NULL, NULL, 0, featureLevels, 2,
-            D3D11_SDK_VERSION, &swapChainDesc, &swapChain, &device, nullptr, &context
-        );
-        if (result != S_OK || swapChain == nullptr || device == nullptr || context == nullptr)
+        HRESULT result = E_FAIL;
+        for (D3D_DRIVER_TYPE driverType : driverTypes)
+        {
+            const UINT flags = (driverType == D3D_DRIVER_TYPE_HARDWARE) ? D3D11_CREATE_DEVICE_SINGLETHREADED : 0;
+            result = ::D3D11CreateDeviceAndSwapChain
+            (
+                NULL, driverType, NULL, flags, featureLevels, (UINT)_countof(featureLevels),
+                D3D11_SDK_VERSION, &swapChainDesc, &swapChain, &device, nullptr, &context
+            );
+            if (SUCCEEDED(result) && swapChain != nullptr && device != nullptr && context != nullptr)
+                break;
+
+            if (swapChain != nullptr) { swapChain->Release(); swapChain = nullptr; }
+            if (context != nullptr) { context->Release(); context = nullptr; }
+            if (device != nullptr) { device->Release(); device = nullptr; }
+        }
+
+        if (FAILED(result) || swapChain == nullptr || device == nullptr || context == nullptr)
         {
             Hax::LogError(G->Logger, L"D3D11CreateDeviceAndSwapChain failed: 0x%08X", (unsigned)result);
             DestroyDummyGraphics(hWnd, dummyWindow, device, context, swapChain);
@@ -95,38 +108,53 @@ namespace Cheat
 
     static HRESULT WINAPI Hooked_Present(IDXGISwapChain* swapChain, UINT a1, UINT a2)
     {
-        G->RenderThreadId = ::GetCurrentThreadId();
-
         if (!Hax::Gui::Initialized())
         {
-            HRESULT result = swapChain->GetDevice(IID_PPV_ARGS(&G->Device));
-            if (FAILED(result) || G->Device == nullptr)
+            ID3D11Device* device = nullptr;
+            HRESULT result = swapChain->GetDevice(IID_PPV_ARGS(&device));
+            if (FAILED(result) || device == nullptr)
             {
                 Hax::LogError(G->Logger, L"IDXGISwapChain::GetDevice failed: %08X", result);
                 return G->PresentHook.unsafe_stdcall<HRESULT, IDXGISwapChain*, UINT, UINT>(swapChain, a1, a2);
             }
 
-            G->Device->GetImmediateContext(&G->DeviceContext);
-            if (G->DeviceContext == nullptr)
+            ID3D11DeviceContext* context = nullptr;
+            device->GetImmediateContext(&context);
+            if (context == nullptr)
             {
+                device->Release();
                 Hax::LogError(G->Logger, L"ID3D11Device::GetImmediateContext failed");
                 return G->PresentHook.unsafe_stdcall<HRESULT, IDXGISwapChain*, UINT, UINT>(swapChain, a1, a2);
             }
 
-            DXGI_SWAP_CHAIN_DESC sd;
+            DXGI_SWAP_CHAIN_DESC sd{};
             result = swapChain->GetDesc(&sd);
             if (FAILED(result))
             {
+                context->Release();
+                device->Release();
                 Hax::LogError(G->Logger, L"IDXGISwapChain::GetDesc failed: %08X", result);
                 return G->PresentHook.unsafe_stdcall<HRESULT, IDXGISwapChain*, UINT, UINT>(swapChain, a1, a2);
             }
-            G->GameWndHandle = sd.OutputWindow;
+
+            G->SwapChain = swapChain;
+            G->Device = device;
+            G->DeviceContext = context;
+            G->GameWndHandle.store(sd.OutputWindow, std::memory_order_release);
+            G->RenderThreadId.store(::GetCurrentThreadId(), std::memory_order_release);
 
             Hax::Gui::Initialize((Hax::Handle)sd.OutputWindow, G->Device);
+            Hax::Gui::SetLogFile(&G->Logger);
             PrepareMenu();
             ToggleMenuVisibility();
             G->UvmThread = Hax::Unity::AttachThread();
         }
+        else if (G->SwapChain != nullptr && swapChain != G->SwapChain)
+        {
+            return G->PresentHook.unsafe_stdcall<HRESULT, IDXGISwapChain*, UINT, UINT>(swapChain, a1, a2);
+        }
+
+        G->RenderThreadId.store(::GetCurrentThreadId(), std::memory_order_release);
 
         if (G->RenderTarget == nullptr)
             CreateRenderTarget(swapChain);
@@ -158,7 +186,7 @@ namespace Cheat
 
     static HRESULT WINAPI Hooked_ResizeBuffers(IDXGISwapChain* swapChain, UINT a1, UINT a2, UINT a3, DXGI_FORMAT a4, UINT a5)
     {
-        if (G->RenderTarget != nullptr)
+        if ((G->SwapChain == nullptr || swapChain == G->SwapChain) && G->RenderTarget != nullptr)
         {
             G->RenderTarget->Release();
             G->RenderTarget = nullptr;

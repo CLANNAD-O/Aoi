@@ -448,6 +448,7 @@ namespace Hax::Gui
     static FontHandle LoadWoffFont(Span<const uint8> rawData);
 
     Context* g_Context;
+    std::atomic<bool> g_Initialized{ false };
     static Hax::String g_KeyToName[256];
 
     void BeginFrame()
@@ -573,6 +574,7 @@ namespace Hax::Gui
     void Shutdown()
     {
         HAX_ASSERT(g_Context != nullptr);
+        g_Initialized.store(false, std::memory_order_release);
 
         for (auto& p : g_Context->StatePools)                   { Delete(g_StateAlloc, p.Value); }
         for (Layer* layer : g_Context->Layers)                  { Delete(g_Context->GeneralAlloc, layer); }
@@ -614,7 +616,7 @@ namespace Hax::Gui
 
     bool Initialized()
     {
-        return g_Context != nullptr;
+        return g_Initialized.load(std::memory_order_acquire);
     }
 
     void SetLogFile(LogFile* logFile)
@@ -702,7 +704,7 @@ namespace Hax::Gui
 
     long HandleWndMsg(void* hwnd, uint32 msg, uintptr wParam, uint64 lParam)
     {
-        if (g_Context == nullptr)
+        if (!g_Initialized.load(std::memory_order_acquire) || g_Context == nullptr)
             return 0;
 
         /*if (msg == WM_SETCURSOR)

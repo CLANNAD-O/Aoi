@@ -1,11 +1,9 @@
-#include <src/pch.h>
+#include <pch.h>
 
-#include <src/cheat.h>
+#include <cheat.h>
 
 #include "../localization.h"
 #include "../widgets.h"
-
-#define LINE_ID (HAX_LINE * 567)
 
 namespace Cheat
 {
@@ -48,7 +46,7 @@ namespace Cheat
                 HorizontalLine(1_px);
 
                 {
-                    HotkeyEx(HAX_LINE, G->VkOpenClose, G->Loc[LocKey_Hotkey], G->Loc[LocKey_OpenCloseMenu]);
+                    HotkeyEx(HAX_LINE, G->VkOpenClose, G->Loc[LocKey_Hotkey], G->Loc[LocKey_OpenCloseMenu], false);
                 }
 
                 HorizontalLine(1_px);

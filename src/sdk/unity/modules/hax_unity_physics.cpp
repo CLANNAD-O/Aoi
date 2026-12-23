@@ -29,10 +29,7 @@ namespace Unity
         THROW_IF_NULL();
 
         static auto s_Method = Rigidbody::typeof().GetMethod("set_velocity", nullptr, true).Wrap();
-        if constexpr (HAX_UNITY_IS_MONO)
-            s_Method.Call<void>(*this, System::Box(value));
-        else
-            s_Method.Call<void>(*this, value);
+        s_Method.Call<void>(*this, value);
     }
 
     System::Type RaycastHit::typeof()
@@ -44,7 +41,7 @@ namespace Unity
     Transform RaycastHit::GetTransform()
     {
         static auto s_Method = typeof().GetMethod("get_transform", nullptr, true).Wrap();
-        if constexpr (HAX_UNITY_IS_MONO)
+        if (Hax::Unity::IsMono())
             return s_Method.Call<Transform>(System::Box(*this));
         else
             return s_Method.Call<Transform>(this);
@@ -59,11 +56,7 @@ namespace Unity
     System::Array<RaycastHit> Physics::SphereCastAll(const Vector3& origin, float radius, const Vector3& direction, float maxDistance, int layerMask)
     {
         static auto s_Method = typeof().GetMethod("SphereCastAll", "UnityEngine.RaycastHit[](UnityEngine.Vector3,System.Single,UnityEngine.Vector3,System.Single,System.Int32)", true).Wrap();
-
-        if constexpr (HAX_UNITY_IS_MONO)
-            return s_Method.Call<System::Array<RaycastHit>>(System::Box(origin), radius, System::Box(direction), maxDistance, layerMask);
-        else
-            return s_Method.Call<System::Array<RaycastHit>>(origin, radius, direction, maxDistance, layerMask);
+        return s_Method.Call<System::Array<RaycastHit>>(origin, radius, direction, maxDistance, layerMask);
     }
 
     System::Type Collider::typeof()

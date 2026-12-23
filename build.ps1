@@ -6,122 +6,102 @@ param(
     [ValidateSet('x64')]
     [string] $Platform = 'x64',
 
-    [ValidateSet('quiet', 'minimal', 'normal', 'detailed', 'diagnostic')]
-    [string] $Verbosity = 'minimal',
-
     [switch] $Rebuild,
     [switch] $Clean,
+    [switch] $Reconfigure,
     [switch] $NoLog
 )
 
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
-$solution    = Join-Path $projectRoot 'Nagisa.sln'
-$platformToolset = $null
+$cmakeLists  = Join-Path $projectRoot 'CMakeLists.txt'
+$buildDir    = Join-Path $projectRoot 'build\cmake'
 
-if (-not (Test-Path $solution)) {
-    Write-Error "Solution not found: $solution"
+if (-not (Test-Path $cmakeLists)) {
+    Write-Error "CMakeLists.txt not found: $cmakeLists"
     exit 1
 }
 
-function Resolve-Toolset {
-    param([string] $InstallPath)
-
-    $toolset143 = Join-Path $InstallPath 'VC\Tools\MSVC\14.3*'
-    if (Get-Item $toolset143 -ErrorAction SilentlyContinue) {
-        return 'v143'
+function Find-Tool {
+    param([string] $Name, [string[]] $ExtraPaths)
+    $cmd = Get-Command $Name -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    foreach ($p in $ExtraPaths) {
+        if (Test-Path $p) { return $p }
     }
-
-    $auxDir = Join-Path $InstallPath 'VC\Auxiliary\Build'
-    if (Test-Path $auxDir) {
-        $toolset = Get-ChildItem $auxDir `
-            -Filter 'Microsoft.VCToolsVersion.v*.default.txt' -File |
-            Sort-Object Name -Descending |
-            Select-Object -First 1
-        if ($toolset) {
-            return [regex]::Match($toolset.Name, '\.(v\d+)\.').Groups[1].Value
-        }
-    }
-
     return $null
 }
 
-function Find-MSBuild {
+function Find-VCVars64 {
     $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
-    $instances = @()
     if (Test-Path $vswhere) {
-        $raw = & $vswhere -all -prerelease -products * `
-            -requires Microsoft.Component.MSBuild `
-            -format json
-        if ($raw) {
-            $parsed = $raw | ConvertFrom-Json
-            if ($parsed) {
-                $instances = @($parsed)
-            }
+        $raw = & $vswhere -all -prerelease -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+        foreach ($inst in @($raw)) {
+            if (-not $inst) { continue }
+            $vc = Join-Path $inst 'VC\Auxiliary\Build\vcvars64.bat'
+            if (Test-Path $vc) { return $vc }
         }
     }
 
-    # Prefer any instance with v143 installed
-    foreach ($instance in $instances) {
-        $path = Join-Path $instance.installationPath 'MSBuild\Current\Bin\MSBuild.exe'
-        if ((Test-Path $path) -and (Get-Item (Join-Path $instance.installationPath 'VC\Tools\MSVC\14.3*') -ErrorAction SilentlyContinue)) {
-            $script:platformToolset = 'v143'
-            return $path
-        }
-    }
-
-    # Otherwise use the first instance reported by vswhere
-    $first = $instances | Select-Object -First 1
-    if ($first) {
-        $path = Join-Path $first.installationPath 'MSBuild\Current\Bin\MSBuild.exe'
-        if (Test-Path $path) {
-            $script:platformToolset = Resolve-Toolset -InstallPath $first.installationPath
-            return $path
-        }
-    }
-
-    # Fallback: probe standard Visual Studio install directories (e.g., when vswhere returns [])
     $searchRoots = @(
         (Join-Path $env:ProgramFiles 'Microsoft Visual Studio'),
         (Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio')
     )
-    $candidates = @()
     foreach ($root in $searchRoots) {
         if (-not (Test-Path $root)) { continue }
-        $msbuildFiles = Get-ChildItem $root -Depth 5 -Filter 'MSBuild.exe' -File -ErrorAction SilentlyContinue |
-            Where-Object { $_.FullName -match '\\MSBuild\\Current\\Bin\\MSBuild\.exe$' }
-        foreach ($file in $msbuildFiles) {
-            $installPath = Split-Path (Split-Path (Split-Path (Split-Path $file.FullName -Parent) -Parent) -Parent) -Parent
-            $toolset = Resolve-Toolset -InstallPath $installPath
-            if ($toolset) {
-                $candidates += [PSCustomObject]@{
-                    MSBuild = $file.FullName
-                    Toolset = $toolset
-                    Path    = $installPath
-                }
-            }
-        }
-    }
-
-    $preferred = $candidates | Where-Object { $_.Toolset -eq 'v143' } | Select-Object -First 1
-    if (-not $preferred) {
-        $preferred = $candidates | Sort-Object Toolset -Descending | Select-Object -First 1
-    }
-    if ($preferred) {
-        $script:platformToolset = $preferred.Toolset
-        return $preferred.MSBuild
+        $found = Get-ChildItem $root -Depth 6 -Filter 'vcvars64.bat' -File -ErrorAction SilentlyContinue |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1
+        if ($found) { return $found.FullName }
     }
 
     return $null
 }
 
-$msbuild = Find-MSBuild
-if (-not $msbuild) {
-    Write-Error 'MSBuild with an MSVC C++ toolset (v143 or newer) was not found. Install Visual Studio (or Build Tools) with the C++ workload.'
+function Import-VCEnv {
+    param([string] $VCVarsPath)
+    $envLines = & cmd.exe /d /c "`"$VCVarsPath`" >nul && set"
+    if ($LASTEXITCODE -ne 0) {
+        throw "Failed to initialize MSVC environment from: $VCVarsPath"
+    }
+    foreach ($line in $envLines) {
+        $eq = $line.IndexOf('=')
+        if ($eq -gt 0) {
+            $name = $line.Substring(0, $eq)
+            $val  = $line.Substring($eq + 1)
+            Set-Item -Path "Env:$name" -Value $val
+        }
+    }
+}
+
+$cmake = Find-Tool -Name 'cmake' -ExtraPaths @(
+    (Join-Path $env:ProgramFiles 'CMake\bin\cmake.exe'),
+    (Join-Path ${env:ProgramFiles(x86)} 'CMake\bin\cmake.exe')
+)
+if (-not $cmake) {
+    $vsRoots = @(
+        (Join-Path $env:ProgramFiles 'Microsoft Visual Studio'),
+        (Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio')
+    )
+    foreach ($root in $vsRoots) {
+        if (-not (Test-Path $root)) { continue }
+        $found = Get-ChildItem $root -Recurse -Filter 'cmake.exe' -File -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($found) { $cmake = $found.FullName; break }
+    }
+}
+if (-not $cmake) {
+    Write-Error 'CMake (3.24 or newer) was not found. Install CMake or Visual Studio C++ CMake tools.'
     exit 1
 }
 
-$target = if ($Rebuild) { 'Rebuild' } elseif ($Clean) { 'Clean' } else { 'Build' }
+$vcvars = Find-VCVars64
+if ($vcvars) {
+    $env:VSLANG = '1033'
+    Import-VCEnv -VCVarsPath $vcvars
+}
+
+$ninja = Find-Tool -Name 'ninja' -ExtraPaths @()
+$useNinja = ($null -ne $ninja) -and ($null -ne $vcvars)
 
 $logDir = Join-Path $projectRoot 'build\logs'
 if (-not $NoLog) {
@@ -130,49 +110,77 @@ if (-not $NoLog) {
     $logFile = Join-Path $logDir "$stamp-$Configuration-$Platform.log"
 }
 
-$msbuildArgs = @(
-    $solution,
-    "/t:$target",
-    "/p:Configuration=$Configuration",
-    "/p:Platform=$Platform",
-    "/v:$Verbosity",
-    '/nologo',
-    '/m'
-)
-if ($platformToolset) {
-    $msbuildArgs += "/p:PlatformToolset=$platformToolset"
-}
-if (-not $NoLog) {
-    $msbuildArgs += "/fl"
-    $msbuildArgs += "/flp:LogFile=$logFile;Verbosity=detailed;Encoding=UTF-8"
-}
-
-Write-Host "MSBuild      : $msbuild"
-Write-Host "Solution     : $solution"
+Write-Host "CMake        : $cmake"
+Write-Host "Generator    : $(if ($useNinja) { 'Ninja Multi-Config' } else { 'Visual Studio (x64)' })"
+Write-Host "Source       : $projectRoot"
+Write-Host "Build dir    : $buildDir"
 Write-Host "Configuration: $Configuration"
 Write-Host "Platform     : $Platform"
-Write-Host "Target       : $target"
 if (-not $NoLog) { Write-Host "Log file     : $logFile" }
 Write-Host ('-' * 60)
 
 $sw = [Diagnostics.Stopwatch]::StartNew()
-& $msbuild @msbuildArgs
-$exit = $LASTEXITCODE
+$script:stepExit = 0
+
+function Invoke-CMakeStep {
+    param([string[]] $Arguments)
+    $prevPref = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    if ($NoLog) {
+        & $cmake @Arguments | Out-Host
+    } else {
+        & $cmake @Arguments 2>&1 | Tee-Object -FilePath $logFile -Append | Out-Host
+    }
+    $script:stepExit = $LASTEXITCODE
+    $ErrorActionPreference = $prevPref
+}
+
+$cacheFile = Join-Path $buildDir 'CMakeCache.txt'
+if ($Reconfigure -and (Test-Path $buildDir)) {
+    Remove-Item -Recurse -Force $cacheFile -ErrorAction SilentlyContinue
+}
+
+if ($Reconfigure -or -not (Test-Path $cacheFile)) {
+    if ($useNinja) {
+        Invoke-CMakeStep -Arguments @(
+            '-S', $projectRoot,
+            '-B', $buildDir,
+            '-G', 'Ninja Multi-Config',
+            '-DCMAKE_C_COMPILER=cl',
+            '-DCMAKE_CXX_COMPILER=cl'
+        )
+    } else {
+        Invoke-CMakeStep -Arguments @('-S', $projectRoot, '-B', $buildDir, '-A', $Platform)
+    }
+}
+
+if ($script:stepExit -eq 0) {
+    if ($Clean) {
+        Invoke-CMakeStep -Arguments @('--build', $buildDir, '--config', $Configuration, '--target', 'clean')
+    } else {
+        $buildArgs = @('--build', $buildDir, '--config', $Configuration, '--target', 'Nagisa', '--parallel')
+        if ($Rebuild) {
+            $buildArgs += '--clean-first'
+        }
+        Invoke-CMakeStep -Arguments $buildArgs
+    }
+}
+
 $sw.Stop()
 
 Write-Host ('-' * 60)
 Write-Host ("Elapsed      : {0:N2}s" -f $sw.Elapsed.TotalSeconds)
 
-if ($exit -eq 0) {
+if ($script:stepExit -eq 0) {
     $dll = Join-Path $projectRoot ("build\$Configuration\bin\dwmapi.dll")
-    if (Test-Path $dll) {
+    if (-not $Clean -and (Test-Path $dll)) {
         $size = (Get-Item $dll).Length / 1KB
         Write-Host ("Output       : {0} ({1:N1} KB)" -f $dll, $size) -ForegroundColor Green
     }
     Write-Host 'Build succeeded.' -ForegroundColor Green
 } else {
-    Write-Host "Build failed (exit $exit)." -ForegroundColor Red
+    Write-Host "Build failed (exit $($script:stepExit))." -ForegroundColor Red
     if (-not $NoLog) { Write-Host "See log: $logFile" -ForegroundColor Yellow }
 }
 
-exit $exit
+exit $script:stepExit

@@ -359,6 +359,9 @@ MigrationBackup/
 # Ionide (cross platform F# VS Code tools) working folder
 .ionide/
 
+# CMake / local build output
+build/
+
 # Fody - auto-generated XML schema
 FodyWeavers.xsd
 disasm

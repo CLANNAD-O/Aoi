@@ -489,7 +489,7 @@ namespace Hax
         ~String()                                                   { ClearFree(); }
 
         String&             operator=(const wchar_t* str);
-        String&             operator=(const String& str)            { operator=(str.CStr()); }
+        String&             operator=(const String& str)            { return operator=(str.CStr()); }
 
         const wchar_t*      CStr()   const                          { return Empty() ? L"" : m_Data.Data(); }
         bool                Empty() const                           { return m_Data.Size() <= 1; }
@@ -728,7 +728,7 @@ namespace Hax
 
     inline void IniFileRead_Int(void* data, const char* str)        { sscanf_s(str, "%d", (int*)data); }
     inline void IniFileRead_Float(void* data, const char* str)      { sscanf_s(str, "%f", (float*)data); }
-    inline void IniFileRead_Bool(void* data, const char* str)       { int v; sscanf_s(str, "%d", &v); *(bool*)data = v; }
+    inline void IniFileRead_Bool(void* data, const char* str)       { int v = 0; if (sscanf_s(str, "%d", &v) == 1) *(bool*)data = (v != 0); }
     inline void IniFileRead_Vector2(void* data, const char* str)    { Vector2* vec = (Vector2*)data; sscanf_s(str, "%f,%f", &vec->X, &vec->Y); }
 
     struct IniFileSection;
@@ -842,14 +842,7 @@ namespace Hax
     T* Vector<T>::Erase(const T* it)                  
     { 
         const size_t off = it - m_Data;
-        HAX_ASSERT(off < m_Size); 
-
-        if (off == 0)
-            return m_Data;
-
-        memmove(m_Data + off, m_Data + off + 1, (m_Size - off - 1) * sizeof(T));
-        m_Size--;
-        return m_Data + off;
+        return Erase(off);
     }
 
     template <TriCo T>

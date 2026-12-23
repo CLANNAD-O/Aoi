@@ -35,7 +35,7 @@ namespace System
 
     Type Double::typeof()
     {
-        static Type s_Type = Type::GetType("mscorlib", "System", "Single", true);
+        static Type s_Type = Type::GetType("mscorlib", "System", "Double", true);
         return s_Type;
     }
 
@@ -110,13 +110,15 @@ namespace System
         if (cached == nullptr)
         {
             using Func = void*(*)(void*, void*, MonoError*);
-            static Func s_ICall = (Func)uvm_lookup_internal_call(uvm_class_get_method_from_name(uvm_assembly_get_class(), "load_with_partial_name", {}));
-            HAX_ASSERT(s_ICall != nullptr);
+            UvmMethod* loadMethod = uvm_class_get_method_from_name(uvm_assembly_get_class(), "load_with_partial_name", {});
+            Func s_ICall = (Func)uvm_lookup_internal_call(loadMethod);
+            if (s_ICall == nullptr)
+                return null;
 
             UvmString* str = uvm_string_new_len(assemblyString, (uint32_t)strlen(assemblyString));
             void* result = nullptr;
 
-            if constexpr (HAX_UNITY_IS_MONO)
+            if (Hax::Unity::IsMono())
             {
                 void* evidence = null;
                 MonoError err{};
@@ -158,14 +160,28 @@ namespace System
 
     Type Type::GetType(const char* assembly, const char* namespaze, const char* name, bool assertOnError)
     {
-        UvmReflectionAssembly* refAssembly = std::bit_cast<UvmReflectionAssembly*>(Assembly::Load(assembly));
-        if (refAssembly == null)
+        UvmImage* img = nullptr;
+        if (Hax::Unity::IsMono())
         {
-            HAX_PANIC(!assertOnError, Hax::Unity::g_Logger, L"Assembly %hs not found", name);
-            return null;
+            UvmReflectionAssembly* refAssembly = std::bit_cast<UvmReflectionAssembly*>(Assembly::Load(assembly));
+            if (refAssembly == null)
+            {
+                HAX_PANIC(!assertOnError, Hax::Unity::g_Logger, L"Assembly %hs not found", assembly);
+                return null;
+            }
+            img = uvm_assembly_get_image(refAssembly->UvmAssembly);
+        }
+        else
+        {
+            UvmAssembly* uvmAssembly = uvm_assembly_find(assembly);
+            if (uvmAssembly == nullptr)
+            {
+                HAX_PANIC(!assertOnError, Hax::Unity::g_Logger, L"Assembly %hs not found", assembly);
+                return null;
+            }
+            img = uvm_assembly_get_image(uvmAssembly);
         }
 
-        UvmImage* img = uvm_assembly_get_image(refAssembly->UvmAssembly);
         UvmClass* klass = uvm_class_from_name(img, namespaze, name);
         if (klass == nullptr)
         {
@@ -185,7 +201,7 @@ namespace System
         static Func s_ICall = (Func)uvm_lookup_internal_call(uvm_class_get_method_from_name(uvm_runtime_type_handle_get_class(), "GetAssembly", {}));
 
         void* result;
-        if constexpr (HAX_UNITY_IS_MONO)
+        if (Hax::Unity::IsMono())
         {
             MonoError err{};
             result = s_ICall(&m_Ptr, &err);
@@ -345,8 +361,13 @@ namespace System
 
     String String::Empty()
     {
-        static String* s_Ptr = (String*)String::typeof().GetField("Empty", true).GetStaticAddress();
-        return *s_Ptr;
+        static String s_Empty = []
+        {
+            String val = null;
+            String::typeof().GetField("Empty", true).GetStaticValue(&val);
+            return val;
+        }();
+        return s_Empty;
     }
 
     bool String::StartsWith(Hax::WStringView prefix) const
@@ -503,7 +524,7 @@ namespace System
     {
         THROW_IF_NULL();
 
-        UvmClass* klass = uvm_method_get_class((UvmMethod*)m_Ptr);
+        UvmClass* klass = uvm_method_get_class((UvmMethod*)m_UvmReflectionMethod->m_UvmMethod);
         UvmType* type = uvm_class_get_type(klass);
 
         return std::bit_cast<Type>(uvm_type_get_object(type));

@@ -9,12 +9,12 @@
   <a href="https://github.com/CLANNAD-O/Nagisa/blob/master/LICENSE.txt"><img src="https://img.shields.io/github/license/CLANNAD-O/Nagisa?style=flat-square&color=a6c8e8" alt="License"></a>
   <img src="https://img.shields.io/badge/C%2B%2B-23-79a9dc?style=flat-square" alt="C++23">
   <img src="https://img.shields.io/badge/platform-Windows%20x64-8db7df?style=flat-square" alt="Windows x64">
-  <img src="https://img.shields.io/badge/target-Unity%20(Mono)-a6c8e8?style=flat-square" alt="Unity Mono">
+  <img src="https://img.shields.io/badge/target-Unity%20(Mono%20%2F%20IL2CPP)-a6c8e8?style=flat-square" alt="Unity Mono / IL2CPP">
   <img src="https://img.shields.io/badge/type-native%20DLL-b8d3eb?style=flat-square" alt="Native DLL">
 </p>
 
 <p align="center">
-  A clean, lightweight native DirectX 11 overlay skeleton for <strong>Unity (Mono)</strong> games,<br>
+  A clean, lightweight native DirectX 11 overlay skeleton for <strong>Unity (Mono / IL2CPP)</strong> games,<br>
   made by <strong>CLANNAD-O</strong> as a minimal starting point for experiments and tools.
 </p>
 
@@ -24,13 +24,13 @@
 
 Some tools begin with a grand purpose. This one began with a small wish: keep a
 clean, standalone native DLL skeleton that is easy to understand, easy to build,
-and easy to extend for your own Unity (Mono) projects.
+and easy to extend for your own Unity (Mono / IL2CPP) projects.
 
 Nagisa compiles to a single x64 proxy DLL (`dwmapi.dll`) with a custom DirectX 11
 overlay, Win32 input/cursor interception, unified `SafetyHook` inline hooking,
-and a compact C++ SDK for talking to the Unity (Mono) runtime. All game-specific
-features and assets have been stripped out so the repository stays minimal and
-focused.
+and a compact C++ SDK that automatically adapts at runtime to both **Mono** and
+**IL2CPP** Unity runtimes. All game-specific features and assets have been stripped
+out so the repository stays minimal and focused.
 
 ## 小さな光 · What's Included
 
@@ -40,43 +40,41 @@ focused.
 | Hooking | Unified `SafetyHookInline` setup for Win32, DXGI, and Unity hooks |
 | Graphics | D3D11 `Present` / `ResizeBuffers` overlay pipeline (`src/hooks/graphics_hooks.cpp`) |
 | Input | Cursor visibility/clip locking, message blocking, and clean config save on exit (`src/hooks/win_hooks.cpp`) |
-| Unity Bridge | Mono runtime bootstrap & reflection SDK (`third_party/haxsdk/unity`) |
+| Unity Bridge | Runtime auto-detected Mono & IL2CPP bootstrap and reflection SDK (`src/sdk/unity`) |
 | Overlay UI | Custom dark-theme DX11/DirectWrite menu, widgets, fonts, cursors, and EN/RU localization |
-| Settings | Console toggle, menu hotkey, language selector, background dim, persisted to `haxsdk.ini` |
+| Settings | Menu hotkey, language selector, and background dim in UI (plus `UseConsole` in `haxsdk.ini`) |
 | Extension Point | Empty `HookGameFuncs()` stub in `src/hooks/game_hooks.cpp` and clean tab registry in `src/overlay/menu/menu.cpp` |
 
 ## 構造 · Project Layout
 
 ```text
+CMakeLists.txt                  CMake build & FetchContent (SafetyHook + Zydis)
 src/
 ├── cheat.h / cheat.cpp         Core lifecycle, config, logging, polling helpers
 ├── dllmain.cpp                 dwmapi.dll proxy exports & startup thread
 ├── hooks/
-│   ├── game_hooks.cpp          Mono bootstrap & HookGameFuncs() extension point
+│   ├── game_hooks.cpp          Mono / IL2CPP bootstrap & HookGameFuncs() extension point
 │   ├── graphics_hooks.cpp      D3D11 Present / ResizeBuffers hooks (SafetyHook)
 │   └── win_hooks.cpp           Input, cursor, window message & exit hooks
-└── overlay/
-    ├── overlay.h / overlay.cpp Hotkey toggle, dim layer & menu dispatch
-    └── menu/
-        ├── menu.h / menu.cpp   Window shell, fonts, cursors & tab registration
-        ├── widgets.h / .cpp    Theme colors, panels, toggles, dropdowns, hotkeys
-        ├── localization.h      EN / RU string dictionary
-        └── tabs/
-            ├── tabs.h
-            └── settings_tab.cpp
+├── overlay/
+│   ├── overlay.h / overlay.cpp Hotkey toggle, dim layer & menu dispatch
+│   └── menu/
+│       ├── menu.h / menu.cpp   Window shell, fonts, cursors & tab registration
+│       ├── widgets.h / .cpp    Theme colors, panels, toggles, dropdowns, hotkeys
+│       ├── localization.h      EN / RU string dictionary
+│       └── tabs/
+│           ├── tabs.h
+│           └── settings_tab.cpp
+└── sdk/                        Internal DX11 GUI, utilities & Unity (Mono / IL2CPP) SDK
 
 resources/
 ├── cursors/                    Custom menu cursors
 └── fonts/                      Embedded WOFF2 fonts & icon font
-
-third_party/
-├── haxsdk/                     DX11 GUI backend, utilities & Unity (Mono) SDK
-└── safetyhook/                 SafetyHook + Zydis
 ```
 
 ## はじまりの場所 · Usage
 
-1. Close the target Unity (Mono) game.
+1. Close the target Unity (Mono or IL2CPP) game.
 2. Place the built `dwmapi.dll` beside the game executable.
 3. Start the game; the overlay will wait for the Unity runtime and initialize automatically.
 4. Use the configured menu hotkey (default: `` ` `` / `VK_OEM_3`) to open or close the menu.
@@ -95,12 +93,20 @@ To uninstall, close the game and remove `dwmapi.dll`, `haxsdk.ini`, and `haxsdk_
 ### Requirements
 
 - Windows 10 or later
+- CMake 3.24+ and Git (for fetching `SafetyHook` / `Zydis` on first configure)
 - Visual Studio C++ tools with an x64 MSVC toolset (`v143` or newer)
 
 Build Release x64 from PowerShell:
 
 ```powershell
 .\build.ps1 -Configuration Release -Platform x64
+```
+
+Or invoke CMake directly:
+
+```powershell
+cmake -S . -B build/cmake -A x64
+cmake --build build/cmake --config Release --target Nagisa --parallel
 ```
 
 The finished DLL appears at:

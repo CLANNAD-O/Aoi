@@ -1,6 +1,6 @@
 #pragma once
 
-#include <third_party/haxsdk/hax.h>
+#include <sdk/hax.h>
 
 #define LOC_LIST(X) \
 X(LocKey_Settings, L"Settings", L"Настройки") \

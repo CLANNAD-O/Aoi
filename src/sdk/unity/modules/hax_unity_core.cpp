@@ -837,21 +837,14 @@ namespace Unity
     {
         THROW_IF_NULL();
         static auto s_Method = Material::typeof().GetMethod("set_color", nullptr, true).Wrap();
-
-        if constexpr (HAX_UNITY_IS_MONO)
-            s_Method.Call<void>(*this, System::Box(color));
-        else
-            s_Method.Call<void>(*this, color);
+        s_Method.Call<void>(*this, color);
     }
 
     void Material::SetColor(System::String name, Color color)
     {
         THROW_IF_NULL();
         static auto s_Method = Material::typeof().GetMethod("SetColor", "System.Void(System.String,UnityEngine.Color)", true).Wrap();
-        if constexpr (HAX_UNITY_IS_MONO)
-            s_Method.Call<void>(*this, name, System::Box(color));
-        else
-            s_Method.Call<void>(*this, name, color);
+        s_Method.Call<void>(*this, name, color);
     }
 
     int Material::GetPassCount()
@@ -1173,10 +1166,7 @@ namespace Unity
     PlayerLoopSystem LowLevel::PlayerLoop::GetDefaultPlayerLoop()
     {
         static auto s_Method = LowLevel::PlayerLoop::typeof().GetMethod("GetDefaultPlayerLoop", nullptr, true).Wrap();
-        if constexpr (HAX_UNITY_IS_MONO)
-            return s_Method.Call<System::Boxed<PlayerLoopSystem>>().Unbox();
-        else
-            return s_Method.Call<PlayerLoopSystem>();
+        return s_Method.Call<PlayerLoopSystem>();
     }
 
     System::Type ResourceRequest::typeof()

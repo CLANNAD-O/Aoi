@@ -1,10 +1,10 @@
-#include "pch.h"
+#include <pch.h>
 
 #include "cheat.h"
 
 namespace Cheat
 {
-    extern bool HookMonoRuntimeInvoke(); // game_hooks.cpp
+    extern bool HookRuntimeInvoke();     // game_hooks.cpp
     extern bool HookGameFuncs();         // game_hooks.cpp
     extern bool HookWinProcs();          // win_hooks.cpp
     extern bool HookGraphics();          // graphics_hooks.cpp
@@ -22,10 +22,23 @@ namespace Cheat
         {
             if (::GetTickCount64() - start >= timeoutMs)
             {
-                Hax::LogError(G->Logger, L"%ls", timeoutError);
+                if (timeoutError != nullptr)
+                    Hax::LogError(G->Logger, L"%ls", timeoutError);
                 return false;
             }
             ::Sleep(200);
+        }
+        return true;
+    }
+
+    static bool WaitForUnityProcess(ULONGLONG timeoutMs)
+    {
+        const ULONGLONG start = ::GetTickCount64();
+        while (!Hax::Unity::IsUnityProcess())
+        {
+            if (::GetTickCount64() - start >= timeoutMs)
+                return false;
+            ::Sleep(100);
         }
         return true;
     }
@@ -38,6 +51,12 @@ namespace Cheat
                 (void)hook->disable();
         }
         G->ActiveHooks.Clear();
+    }
+
+    static void AbortInitialization()
+    {
+        DisableAllHooks();
+        Hax::CloseLogFile(G->Logger);
     }
 
     static void ResolveModuleFilePaths(HMODULE module)
@@ -73,7 +92,7 @@ namespace Cheat
 
     void Initialize(HMODULE hCheatDll)
     {
-        if (!Hax::Unity::IsUnityProcess())
+        if (!WaitForUnityProcess(3000))
             return;
 
         HMODULE pinnedModule = nullptr;
@@ -92,7 +111,7 @@ namespace Cheat
         if (!WaitForUnityToLoad())
         {
             Hax::LogError(G->Logger, L"Unity initialization failed; disabling mod");
-            DisableAllHooks();
+            AbortInitialization();
             return;
         }
 
@@ -101,27 +120,27 @@ namespace Cheat
         if (!HookWinProcs())
         {
             Hax::LogError(G->Logger, L"Win hook installation failed; disabling mod");
-            DisableAllHooks();
+            AbortInitialization();
             return;
         }
 
         if (!WaitUntil(60000, L"Timed out waiting for d3d11.dll; disabling mod", [] { return ::GetModuleHandleW(L"d3d11.dll") != nullptr; }))
         {
-            DisableAllHooks();
+            AbortInitialization();
             return;
         }
 
         if (!HookGraphics())
         {
             Hax::LogError(G->Logger, L"Graphics hook installation failed; disabling mod");
-            DisableAllHooks();
+            AbortInitialization();
             return;
         }
 
         if (!HookGameFuncs())
         {
             Hax::LogError(G->Logger, L"Game hook installation failed; disabling mod");
-            DisableAllHooks();
+            AbortInitialization();
             return;
         }
     }
@@ -136,10 +155,19 @@ namespace Cheat
         *(int*)data = Hax::Clamp(value, Min, Max);
     }
 
+    static void IniFileRead_MenuHotkey(void* data, const char* str)
+    {
+        int value = VK_OEM_3;
+        if (sscanf_s(str, "%d", &value) != 1 || value < 0x08 || value > 255)
+            value = VK_OEM_3;
+
+        *(int*)data = value;
+    }
+
     static void SetupConfig(Hax::IniFile& ini)
     {
         Hax::IniAddEntry(ini, "Settings", "UseConsole",       &G->UseConsole,       Hax::IniFileWrite_Bool, Hax::IniFileRead_Bool);
-        Hax::IniAddEntry(ini, "Settings", "VkOpenClose",      &G->VkOpenClose,      Hax::IniFileWrite_Int,  IniFileRead_IntClamped<VK_OEM_3, 1, 255>);
+        Hax::IniAddEntry(ini, "Settings", "VkOpenClose",      &G->VkOpenClose,      Hax::IniFileWrite_Int,  IniFileRead_MenuHotkey);
         Hax::IniAddEntry(ini, "Settings", "Language",         &G->Language,         Hax::IniFileWrite_Int,  IniFileRead_IntClamped<0, 0, Lang_Count - 1>);
         Hax::IniAddEntry(ini, "Settings", "DarkenBackground", &G->DarkenBackground, Hax::IniFileWrite_Bool, Hax::IniFileRead_Bool);
 
@@ -155,6 +183,8 @@ namespace Cheat
         if (!WaitUntil(kTimeoutMs, L"Timed out waiting for the Unity virtual machine", [] { return Hax::Unity::GetUvmHandle() != 0; }))
             return false;
 
+        Hax::Log(G->Logger, L"Detected Unity backend: %ls", Hax::Unity::IsMono() ? L"Mono" : L"IL2CPP");
+
         HANDLE hEvent = ::CreateEvent(0, TRUE, FALSE, nullptr);
         if (hEvent == nullptr)
         {
@@ -162,25 +192,39 @@ namespace Cheat
             return false;
         }
 
+        ::AcquireSRWLockExclusive(&G->UnityLoadedLock);
         G->UnityLoadedEvent = hEvent;
-        if (!HookMonoRuntimeInvoke())
+        G->UnityLoadedEventPending.store(true, std::memory_order_release);
+        ::ReleaseSRWLockExclusive(&G->UnityLoadedLock);
+
+        if (!HookRuntimeInvoke())
         {
+            ::AcquireSRWLockExclusive(&G->UnityLoadedLock);
             G->UnityLoadedEvent = nullptr;
+            G->UnityLoadedEventPending.store(false, std::memory_order_release);
+            ::ReleaseSRWLockExclusive(&G->UnityLoadedLock);
             ::CloseHandle(hEvent);
             return false;
         }
 
         Hax::Log(G->Logger, L"Waiting for unity...");
-        if (::WaitForSingleObject(hEvent, kTimeoutMs) != WAIT_OBJECT_0)
+        const DWORD waitResult = ::WaitForSingleObject(hEvent, kTimeoutMs);
+
+        ::AcquireSRWLockExclusive(&G->UnityLoadedLock);
+        G->UnityLoadedEvent = nullptr;
+        G->UnityLoadedEventPending.store(false, std::memory_order_release);
+        ::ReleaseSRWLockExclusive(&G->UnityLoadedLock);
+        ::CloseHandle(hEvent);
+
+        (void)G->RuntimeInvokeHook.disable();
+        G->ActiveHooks.FindErase(&G->RuntimeInvokeHook);
+
+        if (waitResult != WAIT_OBJECT_0)
         {
-            G->UnityLoadedEvent = nullptr;
-            ::CloseHandle(hEvent);
             Hax::LogError(G->Logger, L"Timed out waiting for Unity initialization");
             return false;
         }
 
-        G->UnityLoadedEvent = nullptr;
-        ::CloseHandle(hEvent);
         return true;
     }
 }

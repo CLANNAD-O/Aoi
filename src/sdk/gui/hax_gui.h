@@ -13,7 +13,7 @@
 #error "hax.h not found"
 #endif
 
-#define HAX_LINE static_cast<size_t>(__LINE__)
+#define HAX_LINE (Hax::Hash(__FILE__) ^ (static_cast<size_t>(__LINE__) * 0x9e3779b97f4a7c15ULL))
 
 inline float operator "" _px(long double val);
 inline float operator "" _px(unsigned long long val);
@@ -923,6 +923,7 @@ namespace Hax::Gui
     };
 
     extern Context* g_Context;
+    extern std::atomic<bool> g_Initialized;
 
     inline int GetChannelCount(TextureFormat format)
     {

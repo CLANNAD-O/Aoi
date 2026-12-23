@@ -1,8 +1,8 @@
-#include <src/pch.h>
+#include <pch.h>
 
 #include "widgets.h"
 
-#include <src/cheat.h>
+#include <cheat.h>
 
 namespace Cheat
 {
@@ -246,8 +246,6 @@ namespace Cheat
         return Hax::Gui::IsItemClicked(id);
     }
 
-    void OpenPopup(size_t id, const Hax::Vector2& pos);
-    
     bool ToggleEx(size_t id, bool& value, Hax::WStringView text, Hax::WStringView desc, ToggleExParams params)
     {
         bool changed = false;
@@ -853,7 +851,7 @@ namespace Cheat
         return Hax::Gui::IsItemPressedRepeat(id);
     }
 
-    bool Hotkey(size_t id, int& key)
+    bool Hotkey(size_t id, int& key, bool allowUnbind)
     {
         const float fontH = Theme::DescFontSize * Hax::Gui::G.ScaleFactor;
         const Hax::Vector2 padding = {8_px, 4_px};
@@ -889,11 +887,19 @@ namespace Cheat
             if (keys.Size() > 0)
             {
                 Hax::uint8 pressedKey = keys.Last();
-                if (pressedKey == 0x1B) // VK_ESCAPE
-                    pressedKey = 0;
-
-                changed = key != pressedKey;
-                key = pressedKey;
+                if (pressedKey == VK_ESCAPE)
+                {
+                    if (allowUnbind)
+                    {
+                        changed = key != 0;
+                        key = 0;
+                    }
+                }
+                else if (allowUnbind || pressedKey >= 0x08)
+                {
+                    changed = key != pressedKey;
+                    key = pressedKey;
+                }
 
                 G->KeyListenerId = 0;
             }
@@ -916,7 +922,7 @@ namespace Cheat
         return changed;
     }
 
-    bool HotkeyEx(size_t id, int& key, Hax::WStringView label, Hax::WStringView desc)
+    bool HotkeyEx(size_t id, int& key, Hax::WStringView label, Hax::WStringView desc, bool allowUnbind)
     {
         const float fontH = Theme::DescFontSize * Hax::Gui::G.ScaleFactor;
         const Hax::Vector2 padding = {8_px, 4_px};
@@ -927,7 +933,7 @@ namespace Cheat
         Hax::Gui::BeginHorizontal();
         LabelAlignedByH(MAIN_FONT, label, Hax::Gui::Scale(Theme::MainFontSize), Theme::MainCol, btnSize.Y);
         Hax::Gui::Space(Hax::Gui::GetContentRegionAvail().X - btnSize.X);
-        bool changed = Hotkey(id, key);
+        bool changed = Hotkey(id, key, allowUnbind);
         Hax::Gui::EndHorizontal();
         if (!desc.Empty())
             Label(DESC_FONT, desc, Hax::Gui::Scale(Theme::DescFontSize), Theme::DescColor);

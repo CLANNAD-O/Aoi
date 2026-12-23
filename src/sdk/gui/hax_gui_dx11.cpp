@@ -63,16 +63,16 @@ namespace Hax::Gui
 
     DirectX11Backend::~DirectX11Backend()
     {
-        m_BlendState->Release();
-        m_RasterizerState->Release();
-        m_DepthStencilState->Release();
-        m_Sampler->Release();
-        m_PixelShader->Release();
-        m_VertexShader->Release();
-        m_InputLayout->Release();
-        m_MatrixContantBuffer->Release();
-        m_InstanceBuffer->Release();
-        m_DeviceContext->Release();
+        if (m_BlendState) m_BlendState->Release();
+        if (m_RasterizerState) m_RasterizerState->Release();
+        if (m_DepthStencilState) m_DepthStencilState->Release();
+        if (m_Sampler) m_Sampler->Release();
+        if (m_PixelShader) m_PixelShader->Release();
+        if (m_VertexShader) m_VertexShader->Release();
+        if (m_InputLayout) m_InputLayout->Release();
+        if (m_MatrixContantBuffer) m_MatrixContantBuffer->Release();
+        if (m_InstanceBuffer) m_InstanceBuffer->Release();
+        if (m_DeviceContext) m_DeviceContext->Release();
     }
 
     void DirectX11Backend::Render()
@@ -100,6 +100,14 @@ namespace Hax::Gui
             ID3D11HullShader*           HS;
             ID3D11DomainShader*         DS;
             ID3D11ComputeShader*        CS;
+            UINT                        PSInstancesCount, VSInstancesCount, GSInstancesCount;
+            UINT                        HSInstancesCount, DSInstancesCount, CSInstancesCount;
+            ID3D11ClassInstance*        PSInstances[256];
+            ID3D11ClassInstance*        VSInstances[256];
+            ID3D11ClassInstance*        GSInstances[256];
+            ID3D11ClassInstance*        HSInstances[256];
+            ID3D11ClassInstance*        DSInstances[256];
+            ID3D11ClassInstance*        CSInstances[256];
             D3D11_PRIMITIVE_TOPOLOGY    PrimitiveTopology;
             ID3D11Buffer*               IndexBuffer, *VertexBuffer;
             ID3D11Buffer*               VSConstantBuffer;
@@ -118,13 +126,14 @@ namespace Hax::Gui
         m_DeviceContext->PSGetShaderResources(0, 3, old.PSShaderResources);
         m_DeviceContext->PSGetSamplers(0, 1, &old.PSSampler);
 
-        UINT numInstances = 0;
-        m_DeviceContext->PSGetShader(&old.PS, nullptr, &numInstances); HAX_ASSERT(numInstances == 0);
-        m_DeviceContext->VSGetShader(&old.VS, nullptr, &numInstances); HAX_ASSERT(numInstances == 0);
-        m_DeviceContext->GSGetShader(&old.GS, nullptr, &numInstances); HAX_ASSERT(numInstances == 0);
-        m_DeviceContext->HSGetShader(&old.HS, nullptr, &numInstances); HAX_ASSERT(numInstances == 0);
-        m_DeviceContext->DSGetShader(&old.DS, nullptr, &numInstances); HAX_ASSERT(numInstances == 0);
-        m_DeviceContext->CSGetShader(&old.CS, nullptr, &numInstances); HAX_ASSERT(numInstances == 0);
+        old.PSInstancesCount = old.VSInstancesCount = old.GSInstancesCount = 256;
+        old.HSInstancesCount = old.DSInstancesCount = old.CSInstancesCount = 256;
+        m_DeviceContext->PSGetShader(&old.PS, old.PSInstances, &old.PSInstancesCount);
+        m_DeviceContext->VSGetShader(&old.VS, old.VSInstances, &old.VSInstancesCount);
+        m_DeviceContext->GSGetShader(&old.GS, old.GSInstances, &old.GSInstancesCount);
+        m_DeviceContext->HSGetShader(&old.HS, old.HSInstances, &old.HSInstancesCount);
+        m_DeviceContext->DSGetShader(&old.DS, old.DSInstances, &old.DSInstancesCount);
+        m_DeviceContext->CSGetShader(&old.CS, old.CSInstances, &old.CSInstancesCount);
         m_DeviceContext->VSGetConstantBuffers(0, 1, &old.VSConstantBuffer);
 
         m_DeviceContext->IAGetPrimitiveTopology(&old.PrimitiveTopology);
@@ -145,13 +154,19 @@ namespace Hax::Gui
                                                                                             if (old.PSShaderResources[1]) old.PSShaderResources[1]->Release();
                                                                                             if (old.PSShaderResources[2]) old.PSShaderResources[2]->Release();
         m_DeviceContext->PSSetSamplers(0, 1, &old.PSSampler);                               if (old.PSSampler) old.PSSampler->Release();
-        m_DeviceContext->PSSetShader(old.PS, nullptr, 0);                                   if (old.PS) old.PS->Release();
-        m_DeviceContext->VSSetShader(old.VS, nullptr, 0);                                   if (old.VS) old.VS->Release();
+        m_DeviceContext->PSSetShader(old.PS, old.PSInstances, old.PSInstancesCount);        if (old.PS) old.PS->Release();
+        for (UINT i = 0; i < old.PSInstancesCount; ++i) if (old.PSInstances[i]) old.PSInstances[i]->Release();
+        m_DeviceContext->VSSetShader(old.VS, old.VSInstances, old.VSInstancesCount);        if (old.VS) old.VS->Release();
+        for (UINT i = 0; i < old.VSInstancesCount; ++i) if (old.VSInstances[i]) old.VSInstances[i]->Release();
         m_DeviceContext->VSSetConstantBuffers(0, 1, &old.VSConstantBuffer);                 if (old.VSConstantBuffer) old.VSConstantBuffer->Release();
-        m_DeviceContext->GSSetShader(old.GS, nullptr, 0);                                   if (old.GS) old.GS->Release();
-        m_DeviceContext->HSSetShader(old.HS, nullptr, 0);                                   if (old.HS) old.HS->Release();
-        m_DeviceContext->DSSetShader(old.DS, nullptr, 0);                                   if (old.DS) old.DS->Release();
-        m_DeviceContext->CSSetShader(old.CS, nullptr, 0);                                   if (old.CS) old.CS->Release();
+        m_DeviceContext->GSSetShader(old.GS, old.GSInstances, old.GSInstancesCount);        if (old.GS) old.GS->Release();
+        for (UINT i = 0; i < old.GSInstancesCount; ++i) if (old.GSInstances[i]) old.GSInstances[i]->Release();
+        m_DeviceContext->HSSetShader(old.HS, old.HSInstances, old.HSInstancesCount);        if (old.HS) old.HS->Release();
+        for (UINT i = 0; i < old.HSInstancesCount; ++i) if (old.HSInstances[i]) old.HSInstances[i]->Release();
+        m_DeviceContext->DSSetShader(old.DS, old.DSInstances, old.DSInstancesCount);        if (old.DS) old.DS->Release();
+        for (UINT i = 0; i < old.DSInstancesCount; ++i) if (old.DSInstances[i]) old.DSInstances[i]->Release();
+        m_DeviceContext->CSSetShader(old.CS, old.CSInstances, old.CSInstancesCount);        if (old.CS) old.CS->Release();
+        for (UINT i = 0; i < old.CSInstancesCount; ++i) if (old.CSInstances[i]) old.CSInstances[i]->Release();
 
         m_DeviceContext->IASetPrimitiveTopology(old.PrimitiveTopology);
         m_DeviceContext->IASetIndexBuffer(old.IndexBuffer, old.IndexBufferFormat, old.IndexBufferOffset);               if (old.IndexBuffer) old.IndexBuffer->Release();
@@ -213,7 +228,6 @@ namespace Hax::Gui
 
         ID3D11ShaderResourceView* srv = nullptr;
         m_Device->CreateShaderResourceView(texture, &srvDesc, &srv);
-        texture->Release();
 
         return Texture2D 
         {
@@ -250,6 +264,8 @@ namespace Hax::Gui
 
         if (texture2D.View != nullptr)
             ((ID3D11ShaderResourceView*)texture2D.View)->Release();
+        if (texture2D.Tex != nullptr)
+            ((ID3D11Texture2D*)texture2D.Tex)->Release();
     }
 
     void DirectX11Backend::CompileVertexShader(const char* vertexShaderText)
@@ -535,6 +551,7 @@ namespace Hax::Gui
         DirectX11Backend* graphicsApi = New<DirectX11Backend>(g_Context->GeneralAlloc, *g_Context, device);
         g_Context->Backend = graphicsApi;
         g_Context->Bitmap.Texture = g_Context->Backend->CreateTexture(TextureFormat::R8_UNorm, g_Context->Bitmap.Pixels, kBitmapSize, kBitmapSize, 1);
+        g_Initialized.store(true, std::memory_order_release);
     }
 
     const char* g_VertexShaderText = R"(

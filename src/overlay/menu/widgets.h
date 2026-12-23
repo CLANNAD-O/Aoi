@@ -1,6 +1,6 @@
 #pragma once
 
-#include <third_party/haxsdk/gui/hax_gui.h>
+#include <sdk/gui/hax_gui.h>
 
 namespace Cheat
 {
@@ -57,7 +57,6 @@ namespace Cheat
     float SliderConvertFloat(float min, float max, float m);
     bool AutoLayoutButton(size_t id, Hax::WStringView text, const AutoLayoutButtonParams & = {});
     bool DropdownBtn(size_t id, Hax::WStringView preview, float w);
-    void OpenPopup(size_t id, const Hax::Vector2& pos);
     void ClosePopup(size_t id);
     bool BeginDropList(size_t id, const Hax::Vector2& size);
     void EndDropList();
@@ -67,8 +66,8 @@ namespace Cheat
     float CalcWidgetEqWidth(size_t nWidgets);
     Hax::Vector2 CalcRepeatBtnSize(Hax::WStringView label);
     bool RepeatBtn(size_t id, Hax::WStringView label, bool enabled = true);
-    bool Hotkey(size_t id, int& key);
-    bool HotkeyEx(size_t id, int& key, Hax::WStringView label, Hax::WStringView desc = {});
+    bool Hotkey(size_t id, int& key, bool allowUnbind = true);
+    bool HotkeyEx(size_t id, int& key, Hax::WStringView label, Hax::WStringView desc = {}, bool allowUnbind = true);
     bool Checkbox(size_t id, bool& val);
     bool CheckboxEx(size_t id, bool& val, Hax::WStringView text);
     void HorizontalLine(float th, float w = 0.f);

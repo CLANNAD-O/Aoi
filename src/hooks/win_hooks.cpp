@@ -1,6 +1,6 @@
-#include <src/pch.h>
+#include <pch.h>
 
-#include <src/cheat.h>
+#include <cheat.h>
 
 namespace Cheat
 {
@@ -16,7 +16,7 @@ namespace Cheat
     static BOOL WINAPI      Hooked_PeekMessageW(LPMSG lpMsg, HWND  hWnd, UINT  wMsgFilterMin, UINT  wMsgFilterMax, UINT  wRemoveMsg);
     static BOOL WINAPI      Hooked_GetMessageA(LPMSG lpMsg, HWND  hWnd, UINT  wMsgFilterMin, UINT  wMsgFilterMax);
     static BOOL WINAPI      Hooked_GetMessageW(LPMSG lpMsg, HWND  hWnd, UINT  wMsgFilterMin, UINT  wMsgFilterMax);
-    static BOOL             Hooked_TerminateProcess(HANDLE handle, UINT exitCode);
+    static BOOL WINAPI      Hooked_TerminateProcess(HANDLE handle, UINT exitCode);
     static void WINAPI      Hooked_ExitProcess(UINT exitCode);
 
     static void             OpenMenu();
@@ -24,7 +24,18 @@ namespace Cheat
 
     static bool ShouldBlockGameInput()
     {
-        return G->GameInputPrevented && ::GetCurrentThreadId() != G->RenderThreadId;
+        return G->GameInputPrevented.load(std::memory_order_acquire) &&
+               ::GetCurrentThreadId() != G->RenderThreadId.load(std::memory_order_acquire);
+    }
+
+    static void SaveAndCloseOnExit()
+    {
+        if (!G->ExitSaved.test_and_set(std::memory_order_acq_rel))
+        {
+            Hax::Log(G->Logger, L"Saving ini...");
+            Hax::IniSave(G->Config);
+            Hax::CloseLogFile(G->Logger);
+        }
     }
 
     bool Hook(void* ptr, void* detour, SafetyHookInline& out, const char* name)
@@ -35,13 +46,14 @@ namespace Cheat
             return false;
         }
 
-        auto res = SafetyHookInline::create(ptr, detour, out);
-        if (res.has_value())
+        auto res = SafetyHookInline::create(ptr, detour);
+        if (!res.has_value())
         {
-            Hax::LogError(G->Logger, L"Failed to hook %hs. Error %d", name, (int)res->type);
+            Hax::LogError(G->Logger, L"Failed to hook %hs. Error %d", name, (int)res.error().type);
             return false;
         }
 
+        out = std::move(*res);
         G->ActiveHooks.PushBack(&out);
         return true;
     }
@@ -67,7 +79,7 @@ namespace Cheat
             SafetyHookInline* Out;
         };
 
-        G->ToggleMenuMsg = ::RegisterWindowMessageW(L"Nagisa_ToggleMenu");
+        G->ToggleMenuMsg.store(::RegisterWindowMessageW(L"Nagisa_ToggleMenu"), std::memory_order_release);
 
         HMODULE user32 = GetModuleHandleW(L"user32.dll");
         const ProcHook user32Hooks[] =
@@ -108,7 +120,7 @@ namespace Cheat
 
     static HCURSOR WINAPI Hooked_SetCursor(HCURSOR icon)
     {
-        if (G->ForceCustomCursorTex)
+        if (G->ForceCustomCursorTex.load(std::memory_order_acquire))
         {
             icon = (HCURSOR)Hax::Gui::GetMouseTexture();
         }
@@ -118,10 +130,9 @@ namespace Cheat
 
     static BOOL WINAPI Hooked_GetCursorPos(LPPOINT lpPoint)
     {
-        Hax::Optional<POINT> lockedPos = G->LockedCursorPos;
-        if (lockedPos.HasValue())
+        if (G->CursorPosLocked.load(std::memory_order_acquire) && lpPoint != nullptr)
         {
-            *lpPoint = lockedPos.Value();
+            *lpPoint = UnpackPoint(G->LockedCursorPosPacked.load(std::memory_order_acquire));
             return TRUE;
         }
 
@@ -130,8 +141,9 @@ namespace Cheat
 
     static int WINAPI Hooked_ShowCursor(BOOL bShow)
     {
-        if (G->ForceCursorVisible)
+        if (G->ForceCursorVisible.load(std::memory_order_acquire))
         {
+            G->OrigCursorVisible.store(bShow != FALSE, std::memory_order_relaxed);
             return bShow ? 1 : -1;
         }
 
@@ -140,8 +152,14 @@ namespace Cheat
 
     static BOOL WINAPI Hooked_ClipCursor(const RECT* lpRect)
     {
-        if (G->ForceCursorUnclip)
+        if (G->ForceCursorUnclip.load(std::memory_order_acquire))
         {
+            ::AcquireSRWLockExclusive(&G->ClipAreaLock);
+            if (lpRect != nullptr)
+                G->OrigClipArea = *lpRect;
+            else
+                G->OrigClipArea.Reset();
+            ::ReleaseSRWLockExclusive(&G->ClipAreaLock);
             lpRect = nullptr;
         }
 
@@ -150,7 +168,7 @@ namespace Cheat
 
     static BOOL WINAPI Hooked_SetCursorPos(int x, int y)
     {
-        if (G->LockedCursorPos.HasValue())
+        if (G->CursorPosLocked.load(std::memory_order_acquire))
             return TRUE;
 
         return G->SetCursorPosHook.unsafe_stdcall<BOOL, int, int>(x, y);
@@ -184,8 +202,13 @@ namespace Cheat
 
     static void HandleMessage(MSG* msg)
     {
-        if (G->ToggleMenuMsg != 0 && msg->message == G->ToggleMenuMsg)
-            G->MenuVisible ? CloseMenu() : OpenMenu();
+        const UINT toggleMsg = G->ToggleMenuMsg.load(std::memory_order_acquire);
+        if (toggleMsg != 0 && msg->message == toggleMsg)
+        {
+            G->MenuVisible.load(std::memory_order_acquire) ? CloseMenu() : OpenMenu();
+            msg->message = WM_NULL;
+            return;
+        }
 
         if (Hax::Gui::HandleWndMsg(msg->hwnd, msg->message, msg->wParam, msg->lParam))
             msg->message = WM_NULL;
@@ -194,7 +217,13 @@ namespace Cheat
         {
             switch (msg->message)
             {
+            case WM_KEYDOWN:
+            case WM_KEYUP:
             case WM_SYSKEYDOWN:
+            case WM_SYSKEYUP:
+            case WM_CHAR:
+            case WM_MOUSEWHEEL:
+            case WM_MOUSEHWHEEL:
             case WM_XBUTTONDOWN:
             case WM_XBUTTONUP:
             case WM_XBUTTONDBLCLK:
@@ -209,6 +238,7 @@ namespace Cheat
             case WM_MBUTTONDBLCLK:
             case WM_INPUT:
                 msg->message = WM_NULL;
+                break;
             }
         }
     }
@@ -218,7 +248,7 @@ namespace Cheat
         if (!G->PeekMessageAHook.unsafe_stdcall<BOOL, LPMSG, HWND, UINT, UINT, UINT>(lpMsg, hWnd, wMsgFilterMin, wMsgFilterMax, wRemoveMsg))
             return FALSE;
 
-        if (lpMsg != nullptr)
+        if (lpMsg != nullptr && (wRemoveMsg & PM_REMOVE) != 0)
             HandleMessage(lpMsg);
 
         return TRUE;
@@ -231,7 +261,7 @@ namespace Cheat
         if (!ret)
             return FALSE;
 
-        if (lpMsg != nullptr)
+        if (lpMsg != nullptr && (wRemoveMsg & PM_REMOVE) != 0)
             HandleMessage(lpMsg);
 
         return ret;
@@ -261,95 +291,97 @@ namespace Cheat
         return ret;
     }
 
-    static BOOL Hooked_TerminateProcess(HANDLE handle, UINT exitCode)
+    static BOOL WINAPI Hooked_TerminateProcess(HANDLE handle, UINT exitCode)
     {
-        const bool currentProcess = ::GetProcessId(handle) == ::GetCurrentProcessId();
+        const bool currentProcess = (handle == ::GetCurrentProcess()) ||
+                                    (::GetProcessId(handle) == ::GetCurrentProcessId());
         if (currentProcess)
-        {
-            Hax::Log(G->Logger, L"Saving ini...");
-            Hax::IniSave(G->Config);
-        }
+            SaveAndCloseOnExit();
 
-        BOOL result = G->TerminateProcessHook.unsafe_stdcall<BOOL, HANDLE, UINT>(handle, exitCode);
-        if (result && currentProcess)
-            Hax::CloseLogFile(G->Logger);
-        return result;
+        return G->TerminateProcessHook.unsafe_stdcall<BOOL, HANDLE, UINT>(handle, exitCode);
     }
 
     static void WINAPI Hooked_ExitProcess(UINT exitCode)
     {
-        Hax::Log(G->Logger, L"Saving ini...");
-        Hax::IniSave(G->Config);
-        Hax::CloseLogFile(G->Logger);
+        SaveAndCloseOnExit();
         G->ExitProcessHook.unsafe_stdcall<void, UINT>(exitCode);
     }
 
     static void OpenMenu()
     {
-        POINT pos;
+        POINT pos{};
         ::GetCursorPos(&pos);
-        G->LockedCursorPos = pos;
+        G->LockedCursorPosPacked.store(PackPoint(pos), std::memory_order_release);
+        G->CursorPosLocked.store(true, std::memory_order_release);
 
-        if (!G->ForceCursorVisible)
+        if (!G->ForceCursorVisible.load(std::memory_order_acquire))
         {
             int count = ::ShowCursor(TRUE);
-            G->OrigCursorVisible = count > 0;
+            G->OrigCursorVisible.store(count > 0, std::memory_order_release);
 
             while (count != 0)
                 count = ::ShowCursor(count > 0 ? FALSE : TRUE);
 
-            G->ForceCursorVisible = true;
+            G->ForceCursorVisible.store(true, std::memory_order_release);
         }
 
-        if (!G->ForceCustomCursorTex)
+        if (!G->ForceCustomCursorTex.load(std::memory_order_acquire))
         {
             G->OrigMouseTexture = ::GetCursor();
             ::SetCursor((HCURSOR)Hax::Gui::GetMouseTexture());
-            G->ForceCustomCursorTex = true;
+            G->ForceCustomCursorTex.store(true, std::memory_order_release);
         }
 
-        if (!G->ForceCursorUnclip)
+        if (!G->ForceCursorUnclip.load(std::memory_order_acquire))
         {
-            RECT clipArea;
+            RECT clipArea{};
+            const bool hasClip = ::GetClipCursor(&clipArea) != FALSE;
+
+            ::AcquireSRWLockExclusive(&G->ClipAreaLock);
             G->OrigClipArea.Reset();
-            if (::GetClipCursor(&clipArea))
+            if (hasClip)
                 G->OrigClipArea = clipArea;
+            ::ReleaseSRWLockExclusive(&G->ClipAreaLock);
 
             ::ClipCursor(nullptr);
 
-            G->ForceCursorUnclip = true;
+            G->ForceCursorUnclip.store(true, std::memory_order_release);
         }
 
-        G->GameInputPrevented = true;
-        G->MenuVisible = true;
+        G->GameInputPrevented.store(true, std::memory_order_release);
+        G->MenuVisible.store(true, std::memory_order_release);
     }
 
     static void CloseMenu()
     {
-        if (G->ForceCursorVisible)
+        if (G->ForceCursorVisible.load(std::memory_order_acquire))
         {
-            G->ForceCursorVisible = false;
+            G->ForceCursorVisible.store(false, std::memory_order_release);
 
             int count = ::ShowCursor(TRUE);
-            while (count != 0) 
+            while (count != 0)
                 count = ::ShowCursor(count > 0 ? FALSE : TRUE);
 
-            if (!G->OrigCursorVisible)
+            if (!G->OrigCursorVisible.load(std::memory_order_acquire))
                 ::ShowCursor(FALSE);
         }
 
-        if (G->ForceCustomCursorTex)
+        if (G->ForceCustomCursorTex.load(std::memory_order_acquire))
         {
-            G->ForceCustomCursorTex = false;
+            G->ForceCustomCursorTex.store(false, std::memory_order_release);
             ::SetCursor(G->OrigMouseTexture);
         }
 
-        G->ForceCursorUnclip = false;
-        ::ClipCursor(G->OrigClipArea.HasValue() ? &G->OrigClipArea.Value() : nullptr);
+        G->ForceCursorUnclip.store(false, std::memory_order_release);
+        Hax::Optional<RECT> clipArea{};
+        ::AcquireSRWLockShared(&G->ClipAreaLock);
+        clipArea = G->OrigClipArea;
+        ::ReleaseSRWLockShared(&G->ClipAreaLock);
+        ::ClipCursor(clipArea.HasValue() ? &clipArea.Value() : nullptr);
 
-        G->GameInputPrevented = false;
-        G->LockedCursorPos.Reset();
-        G->MenuVisible = false;
+        G->GameInputPrevented.store(false, std::memory_order_release);
+        G->CursorPosLocked.store(false, std::memory_order_release);
+        G->MenuVisible.store(false, std::memory_order_release);
 
         Hax::IniSave(G->Config);
     }

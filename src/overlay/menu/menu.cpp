@@ -1,9 +1,9 @@
-#include <src/pch.h>
+#include <pch.h>
 
 #include "menu.h"
 
-#include <src/cheat.h>
-#include <src/resource.h>
+#include <cheat.h>
+#include <resource.h>
 
 #include "localization.h"
 #include "widgets.h"
@@ -26,8 +26,10 @@ namespace Cheat
 
     void ToggleMenuVisibility()
     {
-        if (G->ToggleMenuMsg != 0 && G->GameWndHandle != nullptr)
-            ::PostMessageW(G->GameWndHandle, G->ToggleMenuMsg, 0, 0);
+        const UINT msg = G->ToggleMenuMsg.load(std::memory_order_acquire);
+        const HWND hwnd = G->GameWndHandle.load(std::memory_order_acquire);
+        if (msg != 0 && hwnd != nullptr)
+            ::PostMessageW(hwnd, msg, 0, 0);
     }
 
     void PrepareMenu()

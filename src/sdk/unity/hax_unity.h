@@ -3,13 +3,22 @@
 #include "../hax.h"
 
 inline constexpr size_t HAX_UNITY_BOX_POOL_SIZE = 4;
-inline constexpr bool HAX_UNITY_IS_MONO = true;
 
 namespace Hax::Unity
 {
+    enum class Backend : uint8
+    {
+        Unknown = 0,
+        Mono,
+        Il2Cpp
+    };
+
     void    Initialize(LogFile* logFile);
 
     bool    IsUnityProcess();
+    Backend GetBackend();
+    bool    IsMono();
+    bool    IsIl2Cpp();
     Handle  GetUvmHandle();
     Handle  AttachThread();
     void    DetachThread(Handle hThread);
@@ -20,7 +29,6 @@ namespace Hax::Unity
 #include "modules/hax_unity_mscorlib.h"
 #include "modules/hax_unity_core.h"
 #include "modules/hax_unity_ai.h"
-#include "modules/hax_unity_photon.h"
 #include "modules/hax_unity_physics.h"
 #include "modules/hax_unity_physics2d.h"
 
@@ -99,6 +107,7 @@ struct UvmString;
 struct MonoError { union { uint32_t Init; struct { uint16_t ErrorCode, Flags; void* Hidden[30]; }; }; };
 
 void uvm_assembly_foreach(void(*func)(void*,void*), void* data);
+UvmAssembly* uvm_assembly_find(const char* name);
 const char* uvm_domain_get_friendly_name(UvmDomain* domain);
 const char* uvm_image_get_name(UvmImage* image);
 UvmImage* uvm_assembly_get_image(UvmAssembly* assembly);

@@ -79,7 +79,7 @@ namespace System
     class Boxed;
 
     template <typename T>
-    concept IsBoxable = HAX_UNITY_IS_MONO && IsValType<T> && !IsBuiltInValType<T>;
+    concept IsStructValType = IsValType<T> && !IsBuiltInValType<T>;
 
     namespace Internal
     {
@@ -800,15 +800,6 @@ namespace System
             auto entries = ((Fields*)m_Ptr)->Entries;
             return Iterator(entries.end(), entries.end()); 
         }
-
-        template <typename T> requires (IsRefType<T> || IsValType<T>)
-        auto Pack(const T& val)
-        { 
-            if constexpr (IsBoxable<T>)
-                return Box(val);
-            else 
-                return val;
-        }
     };
 
     //
@@ -860,13 +851,13 @@ namespace System
     }
 
     template <typename T>
-    constexpr auto GetAbiRetType() 
+    constexpr auto GetMonoAbiRetType()
     {
         if constexpr (std::is_void_v<T>)
             return std::type_identity<void>{};
         else if constexpr (IsRefType<T>)
-            return std::type_identity<void*>{}; 
-        else if constexpr (IsBoxable<T>)
+            return std::type_identity<void*>{};
+        else if constexpr (IsStructValType<T>)
             return std::type_identity<Boxed<T>>{};
         else if constexpr (IsBuiltInValType<T>)
             return std::type_identity<decltype(T::Value)>{};
@@ -875,16 +866,32 @@ namespace System
     }
 
     template <typename T>
-    constexpr auto BoxOnNeed(const T& val)
+    constexpr auto GetIl2CppAbiRetType()
     {
-        if constexpr (IsBoxable<T>)
+        if constexpr (std::is_void_v<T>)
+            return std::type_identity<void>{};
+        else if constexpr (IsRefType<T>)
+            return std::type_identity<void*>{};
+        else if constexpr (IsBuiltInValType<T>)
+            return std::type_identity<decltype(T::Value)>{};
+        else
+            return std::type_identity<T>{};
+    }
+
+    template <typename T>
+    using MonoAbiRetT = typename decltype(GetMonoAbiRetType<T>())::type;
+
+    template <typename T>
+    using Il2CppAbiRetT = typename decltype(GetIl2CppAbiRetType<T>())::type;
+
+    template <typename T>
+    auto MonoPackArg(const T& val)
+    {
+        if constexpr (IsStructValType<std::remove_cvref_t<T>>)
             return Box(val);
         else
             return val;
     }
-
-    template <typename T>
-    using AbiRetT = typename decltype(GetAbiRetType<T>())::type;
 
     template <typename RetT, typename... Args>
     RetT MethodInfoWrapper::Call(Args... args)
@@ -892,30 +899,28 @@ namespace System
         HAX_ASSERT(Thunk != nullptr);
         HAX_ASSERT((Flags & MethodAttributes::Abstract) == 0);
 
-        using Func = AbiRetT<RetT>(*)(Args..., void*);
-        Func thunk = (Func)Thunk;
-
-        if constexpr (HAX_UNITY_IS_MONO)
+        if (Hax::Unity::IsMono())
         {
-            static_assert((!IsBoxable<Args> && ...), "Structs must be boxed in mono");
+            using MonoFunc = MonoAbiRetT<RetT>(*)(decltype(MonoPackArg(args))..., void*);
+            MonoFunc thunk = (MonoFunc)Thunk;
 
             void* ex = nullptr;
 
             if constexpr (std::is_void_v<RetT>)
             {
-                thunk(args..., &ex);
+                thunk(MonoPackArg(args)..., &ex);
 
                 if (ex != nullptr)
                     throw std::bit_cast<System::Exception>(ex);
             }
             else
             {
-                AbiRetT<RetT> res = thunk(args..., &ex);
+                MonoAbiRetT<RetT> res = thunk(MonoPackArg(args)..., &ex);
 
                 if (ex != nullptr)
                     throw std::bit_cast<System::Exception>(ex);
 
-                if constexpr (IsBoxable<RetT>)
+                if constexpr (IsStructValType<RetT>)
                     return res.Unbox();
                 else
                     return std::bit_cast<RetT>(res);
@@ -923,6 +928,9 @@ namespace System
         }
         else
         {
+            using Il2CppFunc = Il2CppAbiRetT<RetT>(*)(Args..., void*);
+            Il2CppFunc thunk = (Il2CppFunc)Thunk;
+
             try
             {
                 if constexpr (std::is_void_v<RetT>)
@@ -947,26 +955,37 @@ namespace System
         HAX_ASSERT(ICall != nullptr);
         HAX_ASSERT((ImplFlags & 4096) != 0);
 
-        using Func = AbiRetT<RetT>(*)(Args..., void*);
-        Func icall = (Func)ICall;
-
-        if constexpr (HAX_UNITY_IS_MONO)
+        if (Hax::Unity::IsMono())
         {
+            using MonoFunc = MonoAbiRetT<RetT>(*)(Args..., void*);
+            MonoFunc icall = (MonoFunc)ICall;
+
             MonoError err{};
-            if constexpr (IsRefType<RetT>) return std::bit_cast<RetT>(icall(args..., &err));
-            else return icall(args..., &err);
+            if constexpr (std::is_void_v<RetT>)
+                icall(args..., &err);
+            else if constexpr (IsStructValType<RetT>)
+                return icall(args..., &err).Unbox();
+            else if constexpr (IsRefType<RetT>)
+                return std::bit_cast<RetT>(icall(args..., &err));
+            else
+                return std::bit_cast<RetT>(icall(args..., &err));
         }
         else
         {
-            if constexpr (IsRefType<RetT>) return std::bit_cast<RetT>(icall(args..., nullptr));
-            else return icall(args..., nullptr);
+            using Il2CppFunc = Il2CppAbiRetT<RetT>(*)(Args..., void*);
+            Il2CppFunc icall = (Il2CppFunc)ICall;
+            void* methodInfo = Method.m_UvmReflectionMethod != nullptr ? Method.m_UvmReflectionMethod->m_UvmMethod : nullptr;
+
+            if constexpr (std::is_void_v<RetT>)
+                icall(args..., methodInfo);
+            else
+                return std::bit_cast<RetT>(icall(args..., methodInfo));
         }
     }
 
     template <typename RetT, typename... Args> requires IsRefType<RetT> && (IsInvokeArgType<Args> && ...)
     RetT MethodInfo::Invoke(Args... args)
     {
-        HAX_ASSERT(HAX_UNITY_IS_MONO);
         THROW_IF_NULL();
 
         bool isStatic = IsStatic();
@@ -1046,7 +1065,7 @@ namespace System
 
         static auto s_Add = GetType().GetMethod("Add", {}, true).Wrap();
 
-        s_Add.Call<void>(*this, BoxOnNeed(item));
+        s_Add.Call<void>(*this, item);
     }
 
     template <typename T>
@@ -1071,7 +1090,7 @@ namespace System
         THROW_IF_NULL();
 
         static auto s_Method = typeof().GetMethod("get_Item", nullptr, true).Wrap();
-        return s_Method.Call<TValue>(*this, BoxOnNeed(key));
+        return s_Method.Call<TValue>(*this, key);
     }
 
     template <IsDictParam TKey, IsDictParam TValue>
@@ -1080,7 +1099,7 @@ namespace System
         THROW_IF_NULL();
 
         static auto s_Method = typeof().GetMethod("set_Item", nullptr, true).Wrap();
-        return s_Method.Call<void>(*this, BoxOnNeed(key), BoxOnNeed(val));
+        return s_Method.Call<void>(*this, key, val);
     }
 
     template <IsDictParam TKey, IsDictParam TValue>
@@ -1089,7 +1108,7 @@ namespace System
         THROW_IF_NULL();
 
         static auto s_Add = GetType().GetMethod("Add", {}, true).Wrap();
-        s_Add.Call<void>(*this, BoxOnNeed(key), BoxOnNeed(val));
+        s_Add.Call<void>(*this, key, val);
     }
 
     template <IsDictParam TKey, IsDictParam TValue>
@@ -1107,7 +1126,7 @@ namespace System
         THROW_IF_NULL();
 
         static auto s_Method = typeof().GetMethod("ContainsKey", nullptr, true).Wrap();
-        return s_Method.Call<bool>(*this, BoxOnNeed(key));
+        return s_Method.Call<bool>(*this, key);
     }
 
     template <IsDictParam TKey, IsDictParam TValue>
