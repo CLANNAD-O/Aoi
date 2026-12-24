@@ -84,6 +84,7 @@ namespace System
     namespace Internal
     {
         void*   Invoke(void* method, void* __this, void** args, void** ex);
+        void*   AdjustInvokeThis(void* method, void* __this, bool receiverIsRef);
         void    GCSetField(const System::Object& __this, const System::Object* field, const System::Object& value);
         void*   BoxValue(System::Type type, const void* val);
         void*   BoxDefault(System::Type type);
@@ -567,20 +568,7 @@ namespace System
         void*                   ICall = nullptr;
         uint32_t                Flags = 0;
         uint32_t                ImplFlags = 0;
-
-    private:
-        struct MonoError
-        {
-            union 
-            { 
-                uint32_t        Init;
-                struct
-                { 
-                    uint16_t    ErrorCode, Flags;
-                    void*       Hidden[30];
-                }; 
-            };
-        };
+        bool                    IsCorlib = false;
     };
 
     namespace FieldAttributes 
@@ -861,18 +849,18 @@ namespace System
     {
         if constexpr (std::is_void_v<T>)
             return std::type_identity<void>{};
-        else if constexpr (IsRefType<T>)
+        else if constexpr (IsRefType<T> || IsStructValType<T>)
             return std::type_identity<void*>{};
-        else if constexpr (IsStructValType<T>)
-            return std::type_identity<Boxed<T>>{};
         else if constexpr (IsBuiltInValType<T>)
             return std::type_identity<decltype(T::Value)>{};
         else
             return std::type_identity<T>{};
     }
 
+    // Native C++ / IL2CPP return ABI: MSVC x64 returns 1/2/4/8-byte POD structs in RAX,
+    // while non-POD C++ wrapper structs (e.g. Unity::Vector2) would otherwise trigger hidden sret.
     template <typename T>
-    constexpr auto GetIl2CppAbiRetType()
+    constexpr auto GetNativeAbiRetType()
     {
         if constexpr (std::is_void_v<T>)
             return std::type_identity<void>{};
@@ -880,6 +868,14 @@ namespace System
             return std::type_identity<void*>{};
         else if constexpr (IsBuiltInValType<T>)
             return std::type_identity<decltype(T::Value)>{};
+        else if constexpr (IsStructValType<T> && sizeof(T) == 1)
+            return std::type_identity<uint8_t>{};
+        else if constexpr (IsStructValType<T> && sizeof(T) == 2)
+            return std::type_identity<uint16_t>{};
+        else if constexpr (IsStructValType<T> && sizeof(T) == 4)
+            return std::type_identity<uint32_t>{};
+        else if constexpr (IsStructValType<T> && sizeof(T) == 8)
+            return std::type_identity<uint64_t>{};
         else
             return std::type_identity<T>{};
     }
@@ -888,14 +884,16 @@ namespace System
     using MonoAbiRetT = typename decltype(GetMonoAbiRetType<T>())::type;
 
     template <typename T>
-    using Il2CppAbiRetT = typename decltype(GetIl2CppAbiRetType<T>())::type;
+    using NativeAbiRetT = typename decltype(GetNativeAbiRetType<T>())::type;
 
     template <typename T>
     auto MonoPackArg(const T& val)
     {
         using RawT = std::remove_cvref_t<T>;
         if constexpr (IsStructValType<RawT>)
-            return Box(val);
+            return Box(val).GetPtr();
+        else if constexpr (IsRefType<RawT>)
+            return val.GetPtr();
         else if constexpr (IsBuiltInValType<RawT>)
             return val.Value;
         else
@@ -906,7 +904,9 @@ namespace System
     auto Il2CppPackArg(const T& val)
     {
         using RawT = std::remove_cvref_t<T>;
-        if constexpr (IsBuiltInValType<RawT>)
+        if constexpr (IsRefType<RawT>)
+            return val.GetPtr();
+        else if constexpr (IsBuiltInValType<RawT>)
             return val.Value;
         else
             return val;
@@ -941,14 +941,14 @@ namespace System
                     throw std::bit_cast<System::Exception>(ex);
 
                 if constexpr (IsStructValType<RetT>)
-                    return res.Unbox();
+                    return std::bit_cast<Boxed<RetT>>(res).Unbox();
                 else
                     return std::bit_cast<RetT>(res);
             }
         }
         else
         {
-            using Il2CppFunc = Il2CppAbiRetT<RetT>(*)(decltype(Il2CppPackArg(args))..., void*);
+            using Il2CppFunc = NativeAbiRetT<RetT>(*)(decltype(Il2CppPackArg(args))..., void*);
             Il2CppFunc thunk = (Il2CppFunc)Thunk;
             void* methodInfo = Method.m_UvmReflectionMethod != nullptr ? Method.m_UvmReflectionMethod->m_UvmMethod : nullptr;
 
@@ -973,26 +973,31 @@ namespace System
     template <typename RetT, typename... Args>
     RetT MethodInfoWrapper::InternalCall(Args... args)
     {
-        if (ICall == nullptr)
-            ThrowHelper::ThrowNullRefException();
         AOI_ASSERT((ImplFlags & 4096) != 0);
 
         if (Aoi::Unity::IsMono())
         {
-            using MonoFunc = MonoAbiRetT<RetT>(*)(decltype(Il2CppPackArg(args))..., void*);
-            MonoFunc icall = (MonoFunc)ICall;
+            // Corlib internal calls on Mono may use handle ABI and MonoError*; invoke via unmanaged thunk.
+            if (IsCorlib)
+                return Call<RetT>(args...);
 
-            MonoError err{};
+            if (ICall == nullptr)
+                ThrowHelper::ThrowNullRefException();
+
+            using NativeFunc = NativeAbiRetT<RetT>(*)(decltype(Il2CppPackArg(args))...);
+            NativeFunc icall = (NativeFunc)ICall;
+
             if constexpr (std::is_void_v<RetT>)
-                icall(Il2CppPackArg(args)..., &err);
-            else if constexpr (IsStructValType<RetT>)
-                return icall(Il2CppPackArg(args)..., &err).Unbox();
+                icall(Il2CppPackArg(args)...);
             else
-                return std::bit_cast<RetT>(icall(Il2CppPackArg(args)..., &err));
+                return std::bit_cast<RetT>(icall(Il2CppPackArg(args)...));
         }
         else
         {
-            using Il2CppFunc = Il2CppAbiRetT<RetT>(*)(decltype(Il2CppPackArg(args))..., void*);
+            if (ICall == nullptr)
+                ThrowHelper::ThrowNullRefException();
+
+            using Il2CppFunc = NativeAbiRetT<RetT>(*)(decltype(Il2CppPackArg(args))..., void*);
             Il2CppFunc icall = (Il2CppFunc)ICall;
             void* methodInfo = Method.m_UvmReflectionMethod != nullptr ? Method.m_UvmReflectionMethod->m_UvmMethod : nullptr;
 
@@ -1032,9 +1037,16 @@ namespace System
             constexpr size_t nArgs = sizeof...(args);
 
             if (isStatic)
+            {
                 ret = Internal::Invoke(uvmMethod, nullptr, packedArgs, &ex);
+            }
             else
-                ret = Internal::Invoke(uvmMethod, packedArgs[0], nArgs == 1 ? nullptr : packedArgs + 1, &ex);
+            {
+                auto firstArgType = []<typename First, typename... Rest>(First&&, Rest&&...) -> std::type_identity<std::remove_cvref_t<First>> { return {}; };
+                using FirstArgT = typename decltype(firstArgType(args...))::type;
+                void* thisArg = Internal::AdjustInvokeThis(uvmMethod, packedArgs[0], IsRefType<FirstArgT>);
+                ret = Internal::Invoke(uvmMethod, thisArg, nArgs == 1 ? nullptr : packedArgs + 1, &ex);
+            }
         }
 
         if (ex != nullptr)
@@ -1105,9 +1117,11 @@ namespace System
         if (values == nullptr)
             ThrowHelper::ThrowNullRefException();
 
-        // Include <T> so this matches only the generic Join<T>(string, IEnumerable<T>) overload,
-        // not the non-generic Join(string, IEnumerable<string>).
-        static auto s_Method = typeof().GetMethod("Join", "System.String(System.String,System.Collections.Generic.IEnumerable`1<T>)", true)
+        // Match only the generic Join<T>(string, IEnumerable<T>) overload (Mono uses <T>, IL2CPP uses [T]).
+        const char* joinSig = Aoi::Unity::IsMono()
+            ? "System.String(System.String,System.Collections.Generic.IEnumerable`1<T>)"
+            : "System.String(System.String,System.Collections.Generic.IEnumerable`1[T])";
+        static auto s_Method = typeof().GetMethod("Join", joinSig, true)
             .MakeGenericMethod({T::typeof()}).Wrap();
 
         return s_Method.Call<String, String, void*>(separator, *(void**)values);

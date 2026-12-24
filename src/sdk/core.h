@@ -53,8 +53,21 @@ namespace Aoi
     inline float Ceil(float v) noexcept { return ::ceilf(v); }
     inline float Round(float v) noexcept { return ::roundf(v); }
 
-    constexpr float Trunc(float v) noexcept { return v < 0.f ? -static_cast<float>(static_cast<int>(-v)) : static_cast<float>(static_cast<int>( v)); }
-    constexpr float Mod(float x, float y) noexcept { if (y == 0.f) return 0.f; return x - Trunc(x / y) * y; }
+    constexpr float Trunc(float v) noexcept
+    {
+        if (!(v > -8388608.f && v < 8388608.f))
+            return v;
+        return v < 0.f ? -static_cast<float>(static_cast<int>(-v)) : static_cast<float>(static_cast<int>(v));
+    }
+    constexpr float Mod(float x, float y) noexcept
+    {
+        if (y == 0.f)
+            return 0.f;
+        const float q = x / y;
+        if (!(q > -8388608.f && q < 8388608.f))
+            return 0.f;
+        return x - Trunc(q) * y;
+    }
     
     constexpr float RadToDeg(float angleRad) { return angleRad * 180.f / kPi; }
     constexpr float DegToRad(float angleDeg) { return angleDeg * kPi / 180.f; }
@@ -206,9 +219,11 @@ namespace Aoi
     struct Span
     {
                                 Span() = default;
+                                Span(const Span&) = default;
                                 Span(T* data, size_t size) : m_Data(data), m_Size(size) {}
         template<size_t N>      Span(T (&arr)[N]) : m_Data(arr), m_Size(N) {}
-        template<typename Cont> Span(Cont& c) : m_Data(c.Data()), m_Size(c.Size()) {}
+        template<typename Cont> requires (!std::is_same_v<std::remove_cvref_t<Cont>, Span>)
+                                Span(Cont& c) : m_Data(c.Data()), m_Size(c.Size()) {}
 
         const T&                operator[](size_t idx) const        { AOI_ASSERT(idx < m_Size); return m_Data[idx]; }
         T&                      operator[](size_t idx)              { AOI_ASSERT(idx < m_Size); return m_Data[idx]; }
@@ -222,6 +237,7 @@ namespace Aoi
         bool                    Empty() const                       { return m_Size == 0; }
 
         const T*                Data() const                        { return m_Data; }
+        T*                      Data()                              { return m_Data; }
 
     private:
         T*                      m_Data = nullptr;
@@ -301,14 +317,14 @@ namespace Aoi
 
     extern Allocator g_GlobalAlloc;
 
-    [[nodiscard]] void* Alloc(Allocator& alloc, size_t size);
-    [[nodiscard]] inline void* Alloc(size_t size) { return Alloc(g_GlobalAlloc, size); }
+    [[nodiscard]] void* Alloc(Allocator& alloc, size_t size, size_t alignment = alignof(std::max_align_t));
+    [[nodiscard]] inline void* Alloc(size_t size, size_t alignment = alignof(std::max_align_t)) { return Alloc(g_GlobalAlloc, size, alignment); }
 
     void Free(Allocator& alloc, void* ptr);
     inline void Free(void* ptr) { Free(g_GlobalAlloc, ptr); }
 
     template<typename T, typename... Args>
-    [[nodiscard]] inline T* New(Allocator& alloc, Args&&... args) { void* ptr = Alloc(alloc, sizeof(T)); if (!ptr) return nullptr; return new(ptr) T(std::forward<Args>(args)...); }
+    [[nodiscard]] inline T* New(Allocator& alloc, Args&&... args) { void* ptr = Alloc(alloc, sizeof(T), alignof(T)); if (!ptr) return nullptr; return new(ptr) T(std::forward<Args>(args)...); }
 
     template<typename T, typename... Args>
     [[nodiscard]] inline T* New(Args&&... args) { return New<T>(g_GlobalAlloc, std::forward<Args>(args)...); }
@@ -363,6 +379,12 @@ namespace Aoi
         return Hash(StringViewImpl(str));
     }
 
+    template <CharT T>
+    inline constexpr size_t Hash(T* str)
+    {
+        return Hash(StringViewImpl<T>(str));
+    }
+
     template <TriCo T>
     inline size_t Hash(const T& v)
     {
@@ -372,7 +394,7 @@ namespace Aoi
         return Hash(&tmp, sizeof(T));
     }
 
-    template <typename T>
+    template <typename T> requires (!CharT<std::remove_cv_t<T>>)
     inline size_t Hash(T* v)
     {
         return (size_t)((uintptr_t)v >> 3);
@@ -451,7 +473,7 @@ namespace Aoi
 
         void                EnsureCapacity(size_t desired);
         void                Resize(size_t newSize)                  { EnsureCapacity(newSize); m_Size = newSize; }
-        void                Resize(size_t newSize, const T& v)      { EnsureCapacity(newSize); if (newSize > m_Size) for (size_t i = m_Size; i < newSize; ++i) memcpy(&m_Data[i], &v, sizeof(v)); m_Size = newSize; }
+        void                Resize(size_t newSize, const T& v)      { const T copy = v; EnsureCapacity(newSize); if (newSize > m_Size) for (size_t i = m_Size; i < newSize; ++i) memcpy(&m_Data[i], &copy, sizeof(copy)); m_Size = newSize; }
         void                Reserve(size_t newCapacity);
 
         T*                  Insert(const T* it, const T& v);
@@ -503,7 +525,7 @@ namespace Aoi
         void                ClearFree()                             { m_Data.ClearFree(); }
         void                Reserve(size_t n)                       { m_Data.Reserve(n); }
         wchar_t*            Data()                                  { return m_Data.Data(); }
-        void                Erase(size_t i)                         { m_Data.Erase(i); }
+        void                Erase(size_t i)                         { AOI_ASSERT(i < Length()); if (i < Length()) m_Data.Erase(i); }
 
         void                Append(const wchar_t* str);
 
@@ -677,7 +699,16 @@ namespace Aoi
     inline void IniFileRead_Int(void* data, const char* str)        { sscanf_s(str, "%d", (int*)data); }
     inline void IniFileRead_Float(void* data, const char* str)      { sscanf_s(str, "%f", (float*)data); }
     inline void IniFileRead_Bool(void* data, const char* str)       { int v = 0; if (sscanf_s(str, "%d", &v) == 1) *(bool*)data = (v != 0); }
-    inline void IniFileRead_Vector2(void* data, const char* str)    { Vector2* vec = (Vector2*)data; sscanf_s(str, "%f,%f", &vec->X, &vec->Y); }
+    inline void IniFileRead_Vector2(void* data, const char* str)
+    {
+        Vector2* vec = (Vector2*)data;
+        float x = 0.f, y = 0.f;
+        if (sscanf_s(str, "%f,%f", &x, &y) == 2)
+        {
+            vec->X = x;
+            vec->Y = y;
+        }
+    }
 
     struct IniFileSection;
 
@@ -705,6 +736,7 @@ namespace Aoi
         void* Lock = nullptr; // SRWLOCK storage (initialized to SRWLOCK_INIT)
         Handle hConsole = 0;
         bool OwnsConsole = false;
+        bool OwnsConsoleHandle = false;
     };
 
     void InitLogFile(LogFile& logFile, const char16* fileName, bool useConsole);
@@ -728,17 +760,11 @@ namespace Aoi
             return;
 
         size_t newCapacity = m_Capacity ? (m_Capacity + m_Capacity / 2) : 8;
+        if (newCapacity < m_Capacity)
+            newCapacity = desired;
         newCapacity = Max(newCapacity, desired);
 
-        T* newData = (T*)Alloc(*m_Alloc, newCapacity * sizeof(T));
-        if (m_Data)
-        {
-            memcpy(newData, m_Data, sizeof(T) * m_Size);
-            Free(*m_Alloc, m_Data);
-        }
-
-        m_Data = newData;
-        m_Capacity = newCapacity;
+        Reserve(newCapacity);
     }
 
     template <TriCo T>
@@ -747,7 +773,9 @@ namespace Aoi
         if (newCapacity <= m_Capacity) 
             return;
 
-        T* newData = (T*)Alloc(*m_Alloc, newCapacity * sizeof(T)); 
+        AOI_PANIC(newCapacity <= kSizeMax / sizeof(T), nullptr, L"Vector allocation overflow");
+        T* newData = (T*)Alloc(*m_Alloc, newCapacity * sizeof(T), alignof(T));
+        AOI_PANIC(newData != nullptr, nullptr, L"Vector out of memory");
         if (m_Data)
         {
             memcpy(newData, m_Data, m_Size * sizeof(T)); 
@@ -803,11 +831,15 @@ namespace Aoi
     template <TriCo T>
     T* Vector<T>::Erase(const T* it, const T* itLast)
     { 
-        const size_t off = it - m_Data;
-        AOI_ASSERT(off >= 0 && off < m_Size && itLast >= it && itLast <= m_Data + m_Size); 
+        AOI_ASSERT(it >= m_Data && it <= m_Data + m_Size && itLast >= it && itLast <= m_Data + m_Size);
+        if (it == itLast)
+            return const_cast<T*>(it);
 
-        const size_t count = itLast - it;
-        memmove(m_Data + off, m_Data + off + count, (m_Size - off - count) * sizeof(T));
+        const size_t off = static_cast<size_t>(it - m_Data);
+        const size_t count = static_cast<size_t>(itLast - it);
+        const size_t tail = m_Size - off - count;
+        if (tail > 0)
+            memmove(m_Data + off, m_Data + off + count, tail * sizeof(T));
         m_Size -= count;
         return m_Data + off;
     }
@@ -1064,15 +1096,27 @@ namespace Aoi
         if (str == CStr())
             return *this;
 
-        ClearFree();
-
-        if (str && str[0] != '\0')
+        if (!str || str[0] == '\0')
         {
-            size_t len = 0;
-            while (str[len]) len++;
-            m_Data.Resize(len + 1);
-            memcpy(m_Data.Data(), str, (len + 1) * sizeof(wchar_t));
+            ClearFree();
+            return *this;
         }
+
+        size_t len = 0;
+        while (str[len]) len++;
+
+        const wchar_t* curBegin = m_Data.Data();
+        const wchar_t* curEnd = curBegin + m_Data.Size();
+        if (curBegin != nullptr && str >= curBegin && str < curEnd)
+        {
+            memmove(m_Data.Data(), str, (len + 1) * sizeof(wchar_t));
+            m_Data.Resize(len + 1);
+            return *this;
+        }
+
+        ClearFree();
+        m_Data.Resize(len + 1);
+        memcpy(m_Data.Data(), str, (len + 1) * sizeof(wchar_t));
 
         return *this;
     }
@@ -1084,9 +1128,16 @@ namespace Aoi
             size_t addLen = 0;
             while (str[addLen]) addLen++;
 
-            size_t oldLen = Length();
+            const size_t oldLen = Length();
+            const wchar_t* curBegin = m_Data.Data();
+            const wchar_t* curEnd = curBegin + m_Data.Size();
+            const bool insideSelf = (curBegin != nullptr && str >= curBegin && str < curEnd);
+            const size_t selfOffset = insideSelf ? static_cast<size_t>(str - curBegin) : 0;
+
             m_Data.Resize(oldLen + addLen + 1);
-            memcpy(m_Data.Data() + oldLen, str, (addLen + 1) * sizeof(wchar_t));
+            const wchar_t* src = insideSelf ? (m_Data.Data() + selfOffset) : str;
+            memmove(m_Data.Data() + oldLen, src, addLen * sizeof(wchar_t));
+            m_Data[oldLen + addLen] = L'\0';
         }
     }
 

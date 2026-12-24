@@ -105,8 +105,10 @@ namespace System
 
         if (Aoi::Unity::IsIl2Cpp() && uvm_class_is_valuetype(uvm_object_get_class((UvmObject*)m_Ptr)))
         {
+            void* uvmMethod = impl.m_UvmReflectionMethod->m_UvmMethod;
+            void* thisArg = Internal::AdjustInvokeThis(uvmMethod, m_Ptr, true);
             void* ex = nullptr;
-            void* ret = Internal::Invoke(impl.m_UvmReflectionMethod->m_UvmMethod, m_Ptr, nullptr, &ex);
+            void* ret = Internal::Invoke(uvmMethod, thisArg, nullptr, &ex);
             if (ex != nullptr)
                 throw std::bit_cast<Exception>(ex);
             return std::bit_cast<String>(ret);
@@ -124,9 +126,11 @@ namespace System
 
         if (Aoi::Unity::IsIl2Cpp() && uvm_class_is_valuetype(uvm_object_get_class((UvmObject*)m_Ptr)))
         {
+            void* uvmMethod = impl.m_UvmReflectionMethod->m_UvmMethod;
+            void* thisArg = Internal::AdjustInvokeThis(uvmMethod, m_Ptr, true);
             void* args[] = { obj.GetPtr() };
             void* ex = nullptr;
-            UvmObject* boxed = uvm_runtime_invoke((UvmMethod*)impl.m_UvmReflectionMethod->m_UvmMethod, m_Ptr, args, &ex);
+            UvmObject* boxed = uvm_runtime_invoke((UvmMethod*)uvmMethod, thisArg, args, &ex);
             if (ex != nullptr)
                 throw std::bit_cast<Exception>(ex);
             return boxed != nullptr && *(bool*)((char*)boxed + sizeof(void*) * 2);
@@ -184,6 +188,13 @@ namespace System
                     void* result = Aoi::Unity::g_ICallsReturnHandle
                         ? s_ICall(&str, &evidence, &err)
                         : s_ICall(str, evidence, &err);
+                    if (err.ErrorCode != 0)
+                    {
+                        static void(*s_ErrorCleanup)(MonoError*) =
+                            (decltype(s_ErrorCleanup))::GetProcAddress((HMODULE)Aoi::Unity::GetUvmHandle(), "mono_error_cleanup");
+                        if (s_ErrorCleanup != nullptr)
+                            s_ErrorCleanup(&err);
+                    }
                     if (result != nullptr)
                         loaded = Aoi::Unity::g_ICallsReturnHandle ? *(UvmReflectionAssembly**)result : (UvmReflectionAssembly*)result;
                 }
@@ -341,10 +352,11 @@ namespace System
         THROW_IF_NULL();
 
         UvmClass* klass = uvm_class_from_system_type((UvmReflectionType*)m_Ptr);
-        UvmField* field = uvm_class_get_field_from_name(klass, name);
+        UvmField* field = (klass != nullptr && name != nullptr) ? uvm_class_get_field_from_name(klass, name) : nullptr;
         UvmReflectionField* refField = uvm_field_get_object(field);
 
-        AOI_PANIC(!assertOnError || refField != nullptr, Aoi::Unity::g_Logger, L"Field %hs.%hs not found", uvm_class_get_name(klass), name);
+        AOI_PANIC(!assertOnError || refField != nullptr, Aoi::Unity::g_Logger, L"Field %hs.%hs not found",
+            klass != nullptr ? uvm_class_get_name(klass) : "<null>", name != nullptr ? name : "<null>");
 
         return std::bit_cast<FieldInfo>(refField);
     }
@@ -354,10 +366,11 @@ namespace System
         THROW_IF_NULL();
 
         UvmClass* klass = uvm_class_from_system_type((UvmReflectionType*)m_Ptr);
-        UvmMethod* method = uvm_class_get_method_from_name(klass, name, sig);
+        UvmMethod* method = (klass != nullptr && name != nullptr) ? uvm_class_get_method_from_name(klass, name, sig) : nullptr;
         UvmReflectionMethod* refMethod = uvm_method_get_object(method);
 
-        AOI_PANIC(!assertOnError || refMethod != nullptr, Aoi::Unity::g_Logger, L"Method %hs.%hs not found", uvm_class_get_name(klass), name);
+        AOI_PANIC(!assertOnError || refMethod != nullptr, Aoi::Unity::g_Logger, L"Method %hs.%hs not found",
+            klass != nullptr ? uvm_class_get_name(klass) : "<null>", name != nullptr ? name : "<null>");
 
         return std::bit_cast<MethodInfo>(refMethod);
     }
@@ -367,10 +380,14 @@ namespace System
         THROW_IF_NULL();
 
         UvmClass* klass = uvm_class_from_system_type((UvmReflectionType*)m_Ptr);
+        if (klass == nullptr)
+            return null;
         UvmClass* arrClass = uvm_array_class_get(klass, 1);
+        if (arrClass == nullptr)
+            return null;
         UvmType* type = uvm_class_get_type(arrClass);
 
-        return std::bit_cast<Type>(uvm_type_get_object(type));
+        return type != nullptr ? std::bit_cast<Type>(uvm_type_get_object(type)) : null;
     }
 
     Type Type::MakeGenericType(Array<Type> types) const
@@ -669,9 +686,19 @@ namespace System
         wrap.Method = *this;
         wrap.Flags = Attributes();
         wrap.ImplFlags = MethodImplementationFlags();
+
+        UvmMethod* uvmMethod = (UvmMethod*)m_UvmReflectionMethod->m_UvmMethod;
+        UvmClass* klass = uvm_method_get_class(uvmMethod);
+        wrap.IsCorlib = (klass != nullptr && uvm_class_get_image(klass) == uvm_get_corlib());
+
         if ((flags & MethodInfoWrapperFlags::Address) != 0) wrap.Address = GetAddress();
         if ((flags & MethodInfoWrapperFlags::Thunk) != 0)   wrap.Thunk = GetThunk();
-        if ((flags & MethodInfoWrapperFlags::ICall) != 0)   wrap.ICall = GetICall();
+        if ((flags & MethodInfoWrapperFlags::ICall) != 0)
+        {
+            wrap.ICall = GetICall();
+            if (Aoi::Unity::IsMono() && wrap.IsCorlib && wrap.Thunk == nullptr)
+                wrap.Thunk = GetThunk();
+        }
 
         return wrap;
     }
@@ -951,6 +978,16 @@ namespace System::Internal
     void* Invoke(void* method, void* __this, void** args, void** ex)
     {
         return uvm_runtime_invoke((UvmMethod*)method, __this, args, ex);
+    }
+
+    void* AdjustInvokeThis(void* method, void* __this, bool receiverIsRef)
+    {
+        if (!receiverIsRef || __this == nullptr || method == nullptr)
+            return __this;
+        UvmClass* declClass = uvm_method_get_class((UvmMethod*)method);
+        if (declClass != nullptr && uvm_class_is_valuetype(declClass))
+            return (void*)((char*)__this + sizeof(void*) * 2);
+        return __this;
     }
 
     void GCSetField(const System::Object& __this, const System::Object* field, const System::Object& value)

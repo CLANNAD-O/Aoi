@@ -51,6 +51,7 @@ namespace Aoi::Gui
         AOI_ASSERT(device != nullptr);
 
         m_Device = device;
+        m_Device->AddRef();
         m_Device->GetImmediateContext(&m_DeviceContext);
 
         this->CompileVertexShader(g_VertexShaderText);
@@ -71,6 +72,7 @@ namespace Aoi::Gui
         if (m_MatrixContantBuffer) m_MatrixContantBuffer->Release();
         if (m_InstanceBuffer) m_InstanceBuffer->Release();
         if (m_DeviceContext) m_DeviceContext->Release();
+        if (m_Device) m_Device->Release();
     }
 
     void DirectX11Backend::Render()
@@ -271,7 +273,7 @@ namespace Aoi::Gui
 
     void DirectX11Backend::UpdateTextureRegion(Texture2D tex, const RectU& region, const uint8* src, uint32 srcPitch, uint32 arraySlice)
     {
-        if (tex.Tex == nullptr)
+        if (tex.Tex == nullptr || src == nullptr || region.IsInverted() || region.MaxX == region.MinX || region.MaxY == region.MinY)
             return;
 
         D3D11_BOX dstBox =
@@ -554,10 +556,12 @@ namespace Aoi::Gui
                 if (batch.ActionMask & RenderBatchAction_SetClipRect)
                 {
                     Rect clipRect = batch.ClipRect.Value();
-                    LONG left   = Clamp(static_cast<LONG>(clipRect.Min.X), 0L, maxW);
-                    LONG top    = Clamp(static_cast<LONG>(clipRect.Min.Y), 0L, maxH);
-                    LONG right  = Clamp(static_cast<LONG>(clipRect.Max.X), left, maxW);
-                    LONG bottom = Clamp(static_cast<LONG>(clipRect.Max.Y), top, maxH);
+                    const float maxWf = Max(0.f, (float)maxW);
+                    const float maxHf = Max(0.f, (float)maxH);
+                    LONG left   = static_cast<LONG>(Clamp(clipRect.Min.X, 0.f, maxWf));
+                    LONG top    = static_cast<LONG>(Clamp(clipRect.Min.Y, 0.f, maxHf));
+                    LONG right  = static_cast<LONG>(Clamp(clipRect.Max.X, (float)left, maxWf));
+                    LONG bottom = static_cast<LONG>(Clamp(clipRect.Max.Y, (float)top, maxHf));
                     RECT rect{ left, top, right, bottom };
                     m_DeviceContext->RSSetScissorRects(1, &rect);
                 }
@@ -577,6 +581,7 @@ namespace Aoi::Gui
 
     void Initialize(Handle hwnd, ID3D11Device* device, LogFile* logger)
     {
+        ScopedContextExclusiveLock lock;
         AOI_ASSERT(g_Context == nullptr && "Context already initialized");
 
         g_Context = New<Context>();

@@ -35,43 +35,51 @@ namespace Aoi
 
     struct AllocHeader
     {
+        void*  RawPtr;
         size_t Size;
         size_t Magic;
     };
-    static_assert(sizeof(AllocHeader) % alignof(std::max_align_t) == 0);
 
     Allocator g_GlobalAlloc{ "Global" };
 
-    void* Alloc(Allocator& alloc, size_t size)
+    void* Alloc(Allocator& alloc, size_t size, size_t alignment)
     {
-        if (size > kSizeMax - sizeof(AllocHeader))
+        if (alignment < alignof(std::max_align_t))
+            alignment = alignof(std::max_align_t);
+        alignment = std::bit_ceil(alignment);
+
+        const size_t overhead = sizeof(AllocHeader) + alignment - 1;
+        if (overhead < sizeof(AllocHeader) || size > kSizeMax - overhead)
             return nullptr;
 
-        void* ptr = malloc(size + sizeof(AllocHeader));
-        if (!ptr) return nullptr;
+        void* raw = malloc(size + overhead);
+        if (!raw) return nullptr;
 
         const size_t current = alloc.TotalAllocated.fetch_add(size, std::memory_order_relaxed) + size;
         size_t prevMax = alloc.MaxAllocated.load(std::memory_order_relaxed);
         while (current > prevMax && !alloc.MaxAllocated.compare_exchange_weak(prevMax, current, std::memory_order_relaxed)) {}
 
-        AllocHeader* header = (AllocHeader*)ptr;
+        const uintptr_t alignedAddr = (reinterpret_cast<uintptr_t>(raw) + sizeof(AllocHeader) + alignment - 1) & ~(alignment - 1);
+        AllocHeader* header = reinterpret_cast<AllocHeader*>(alignedAddr - sizeof(AllocHeader));
+        header->RawPtr = raw;
         header->Size = size;
         header->Magic = (size_t)&alloc;
 
-        return (void*)((uint8*)ptr + sizeof(AllocHeader));
+        return reinterpret_cast<void*>(alignedAddr);
     }
 
     void Free(Allocator& alloc, void* ptr)
     {
         if (!ptr) return;
 
-        AllocHeader* header = (AllocHeader*)((uint8*)ptr - sizeof(AllocHeader));
+        AllocHeader* header = reinterpret_cast<AllocHeader*>(reinterpret_cast<uint8*>(ptr) - sizeof(AllocHeader));
         AOI_ASSERT(header->Magic == (size_t)&alloc);
 
+        void* raw = header->RawPtr;
         header->Magic = 0;
         alloc.TotalAllocated.fetch_sub(header->Size, std::memory_order_relaxed);
 
-        free(header);
+        free(raw);
     }
 
     struct IniFileEntry
@@ -102,7 +110,8 @@ namespace Aoi
         if (hFile == INVALID_HANDLE_VALUE)
             return;
 
-        IniStringBuilder sb;
+        StringBuilder<512> sb;
+        IniStringBuilder valSb;
         DWORD written = 0;
 
         for (const IniFileSection* section : iniFile.Sections)
@@ -111,18 +120,21 @@ namespace Aoi
                 continue;
 
             sb.Clear();
-            sb.AppendF("[%s]\r\n", section->Name);
+            sb.AppendF("[%s]", section->Name);
             ::WriteFile(hFile, sb.CStr(), (DWORD)sb.SizeInBytes(), &written, nullptr);
+            ::WriteFile(hFile, "\r\n", 2, &written, nullptr);
 
             for (const IniFileEntry& entry : section->Entries)
             {
                 if (!entry.WriteFn)
                     continue;
+                valSb.Clear();
+                entry.WriteFn(entry.Data, valSb);
+
                 sb.Clear();
-                sb.AppendF("%s=", entry.Name);
-                entry.WriteFn(entry.Data, sb);
-                sb.Append("\r\n");
+                sb.AppendF("%s=%s", entry.Name, valSb.CStr());
                 ::WriteFile(hFile, sb.CStr(), (DWORD)sb.SizeInBytes(), &written, nullptr);
+                ::WriteFile(hFile, "\r\n", 2, &written, nullptr);
             }
         }
 
@@ -153,6 +165,13 @@ namespace Aoi
 
         const char* fileEnd = &buffer[read];
         char* line = buffer.begin();
+        if (read >= 3 &&
+            static_cast<uint8>(line[0]) == 0xEF &&
+            static_cast<uint8>(line[1]) == 0xBB &&
+            static_cast<uint8>(line[2]) == 0xBF)
+        {
+            line += 3;
+        }
 
         IniFileSection* activeSection = nullptr;
         while (line < fileEnd)
@@ -292,25 +311,50 @@ namespace Aoi
                 if (HMENU hMenu = ::GetSystemMenu(hConsoleWnd, FALSE))
                     ::DeleteMenu(hMenu, SC_CLOSE, MF_BYCOMMAND);
             }
-        }
 
-        HANDLE hConsole = ::GetStdHandle(STD_OUTPUT_HANDLE);
-        if (hConsole != nullptr && hConsole != INVALID_HANDLE_VALUE)
-        {
-            logFile.hConsole = (Handle)hConsole;
-
-            FILE* tmp;
+            FILE* tmp = nullptr;
             freopen_s(&tmp, "CONOUT$", "w", stdout);
             freopen_s(&tmp, "CONOUT$", "w", stderr);
             freopen_s(&tmp, "CONIN$", "r", stdin);
 
             ::SetConsoleTitleW(L"Aoi Log Console");
         }
+
+        HANDLE hConsole = ::GetStdHandle(STD_OUTPUT_HANDLE);
+        DWORD mode = 0;
+        if (hConsole == nullptr || hConsole == INVALID_HANDLE_VALUE || !::GetConsoleMode(hConsole, &mode))
+        {
+            HANDLE hConOut = ::CreateFileW(
+                L"CONOUT$",
+                GENERIC_READ | GENERIC_WRITE,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                nullptr,
+                OPEN_EXISTING,
+                0,
+                nullptr);
+            if (hConOut != INVALID_HANDLE_VALUE)
+            {
+                logFile.hConsole = (Handle)hConOut;
+                logFile.OwnsConsoleHandle = true;
+            }
+        }
+        else
+        {
+            logFile.hConsole = (Handle)hConsole;
+            logFile.OwnsConsoleHandle = false;
+        }
     }
 
     void InitLogFile(LogFile& logFile, const char16* fileName, bool useConsole)
     {
         ::AcquireSRWLockExclusive(GetLogLock(logFile));
+
+        if (logFile.hFile != 0 && (HANDLE)logFile.hFile != INVALID_HANDLE_VALUE)
+        {
+            ::FlushFileBuffers((HANDLE)logFile.hFile);
+            ::CloseHandle((HANDLE)logFile.hFile);
+            logFile.hFile = 0;
+        }
 
         wchar_t prevName[MAX_PATH];
         const Aoi::char16* baseName = fileName;
@@ -320,10 +364,11 @@ namespace Aoi
                 baseName = p + 1;
         }
         const int dirLen = (int)(baseName - fileName);
-        ::StringCchPrintfW(prevName, MAX_PATH, L"%.*s" L"prev_%ls", dirLen, fileName, baseName);
-
-        ::DeleteFileW(prevName);
-        ::MoveFileExW(fileName, prevName, MOVEFILE_REPLACE_EXISTING);
+        if (SUCCEEDED(::StringCchPrintfW(prevName, MAX_PATH, L"%.*s" L"prev_%ls", dirLen, fileName, baseName)))
+        {
+            ::DeleteFileW(prevName);
+            ::MoveFileExW(fileName, prevName, MOVEFILE_REPLACE_EXISTING);
+        }
 
         HANDLE hFile = ::CreateFileW(fileName, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
         if (hFile != INVALID_HANDLE_VALUE) 
@@ -342,11 +387,14 @@ namespace Aoi
 
     static void CloseOwnedConsoleLocked(LogFile& logFile)
     {
+        if (logFile.OwnsConsoleHandle && logFile.hConsole != 0)
+            ::CloseHandle((HANDLE)logFile.hConsole);
+        logFile.OwnsConsoleHandle = false;
         logFile.hConsole = 0;
         if (logFile.OwnsConsole)
         {
             logFile.OwnsConsole = false;
-            FILE* tmp;
+            FILE* tmp = nullptr;
             freopen_s(&tmp, "NUL", "w", stdout);
             freopen_s(&tmp, "NUL", "w", stderr);
             freopen_s(&tmp, "NUL", "r", stdin);

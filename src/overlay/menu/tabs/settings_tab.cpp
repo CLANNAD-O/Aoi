@@ -18,7 +18,7 @@ namespace Aoi::Menu
 
         // Column 1
         Aoi::Gui::Space(spacing);
-        Aoi::Gui::BeginContainer(0, { .W = columnSize.X, .H = columnSize.Y });
+        Aoi::Gui::BeginContainer(AOI_LINE, { .W = columnSize.X, .FitY = true });
         Aoi::Gui::BeginVertical(spacing);
         Aoi::Gui::Dummy({ 0.f, 0.f });
         {
@@ -74,7 +74,7 @@ namespace Aoi::Menu
 
         // Column 2
         Aoi::Gui::Space(spacing);
-        Aoi::Gui::BeginContainer(0, { .W = columnSize.X, .H = columnSize.Y });
+        Aoi::Gui::BeginContainer(AOI_LINE, { .W = columnSize.X, .FitY = true });
         Aoi::Gui::BeginVertical(spacing);
         Aoi::Gui::Dummy({ 0.f, 0.f });
         {

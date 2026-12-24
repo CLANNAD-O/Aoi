@@ -341,6 +341,19 @@ namespace Aoi::Gui
     void                BeginFrame();
     void                EndFrame();
 
+    class FrameScope
+    {
+    public:
+        FrameScope();
+        ~FrameScope();
+        FrameScope(const FrameScope&) = delete;
+        FrameScope& operator=(const FrameScope&) = delete;
+        explicit operator bool() const { return m_Active; }
+
+    private:
+        bool m_Active = false;
+    };
+
     inline double       GetTime() { return G.Time; }
     inline float        GetDeltaTime() { return G.DeltaTime; }
     inline float        GetFramerate() { return G.Framerate; }
@@ -503,6 +516,8 @@ namespace Aoi::Gui
         h = Mod(h, 1.0f);
         if (h < 0.0f)
             h += 1.0f;
+        if (h >= 1.0f)
+            h = 0.0f;
         h /= (60.0f / 360.0f);
         int   i = (int)h;
         float f = h - (float)i;
@@ -687,8 +702,8 @@ namespace Aoi::Gui
 
     struct Mouse
     {
-        bool        IsLmbJustPressed() const    { return LmbDown && !PrevLmbDown; }
-        bool        IsLmbJustReleased() const   { return PrevLmbDown && !LmbDown; }
+        bool        IsLmbJustPressed() const    { return LmbPressedThisFrame || (LmbDown && !PrevLmbDown); }
+        bool        IsLmbJustReleased() const   { return LmbReleasedThisFrame || (PrevLmbDown && !LmbDown); }
 
         Vector2     Pos;
         Vector2     DeltaPos;
@@ -698,11 +713,13 @@ namespace Aoi::Gui
         float       PrevDownDuration = -1.f;
         bool        LmbDown;
         bool        PrevLmbDown;
+        bool        LmbPressedThisFrame = false;
+        bool        LmbReleasedThisFrame = false;
 
         std::atomic<MouseIcon> PrevIcon{ MouseIcon_Default };
         MouseIcon   Icon = MouseIcon_Default;
 
-        Handle      Textures[MouseIcon_COUNT]{};
+        std::atomic<Handle> Textures[MouseIcon_COUNT]{};
     };
 
     struct Viewport
@@ -737,10 +754,12 @@ namespace Aoi::Gui
         bool        Clipping() const        { return Flags & ContainerFlag_Clip; }
         bool        RequiresState() const   { return Flags > ContainerFlag_Clip; }
 
-        size_t      Id;
+        size_t      Id = 0;
         size_t      PrevScrollId = 0;
-        Rect        Bounds;
-        uint32      Flags;
+        Rect        Bounds{};
+        uint32      Flags = 0;
+        bool        SubtractedScrollX = false;
+        bool        SubtractedScrollY = false;
     };
 
     __declspec(align(16)) struct RenderItem
@@ -842,6 +861,7 @@ namespace Aoi::Gui
     struct KeyData
     {
         bool        Down = false;
+        bool        PressedThisFrame = false;
         float       DownDuration = -1.f;
         float       DownDurationPrev = -1.f;
     };
@@ -869,6 +889,7 @@ namespace Aoi::Gui
 
         Vector<Font*>       Fonts{GeneralAlloc};
         Vector<Texture2D>   Textures{GeneralAlloc};
+        Vector<Texture2D>   PendingDestroyTextures{GeneralAlloc};
 
         HashMap<size_t, IStatePool*>  StatePools{GeneralAlloc};
 
@@ -893,6 +914,7 @@ namespace Aoi::Gui
         Vector<char16> CharsPressedThisFrame{GeneralAlloc};
 
         bool ShouldCoUninitialize;
+        uint32 CoInitThreadId = 0;
 
         float Gamma, Contrast;
         uint8 GammaLUT[256];
@@ -900,6 +922,27 @@ namespace Aoi::Gui
 
     extern Context* g_Context;
     extern std::atomic<bool> g_Initialized;
+
+    void LockContextShared();
+    void UnlockContextShared();
+    void LockContextExclusive();
+    void UnlockContextExclusive();
+
+    struct ScopedContextSharedLock
+    {
+        ScopedContextSharedLock()  { LockContextShared(); }
+        ~ScopedContextSharedLock() { UnlockContextShared(); }
+        ScopedContextSharedLock(const ScopedContextSharedLock&) = delete;
+        ScopedContextSharedLock& operator=(const ScopedContextSharedLock&) = delete;
+    };
+
+    struct ScopedContextExclusiveLock
+    {
+        ScopedContextExclusiveLock()  { LockContextExclusive(); }
+        ~ScopedContextExclusiveLock() { UnlockContextExclusive(); }
+        ScopedContextExclusiveLock(const ScopedContextExclusiveLock&) = delete;
+        ScopedContextExclusiveLock& operator=(const ScopedContextExclusiveLock&) = delete;
+    };
 
     inline int GetChannelCount(TextureFormat format)
     {

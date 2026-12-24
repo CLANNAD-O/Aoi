@@ -26,6 +26,13 @@ static bool GetInternalCallsReturnHandles()
 
         MonoError err{};
         void* raw = icall(&err);
+        if (err.ErrorCode != 0)
+        {
+            static void(*s_ErrorCleanup)(MonoError*) =
+                (decltype(s_ErrorCleanup))::GetProcAddress((HMODULE)Aoi::Unity::GetUvmHandle(), "mono_error_cleanup");
+            if (s_ErrorCleanup != nullptr)
+                s_ErrorCleanup(&err);
+        }
         if (raw == nullptr)
             return false;
 
@@ -63,10 +70,14 @@ namespace Aoi::Unity
 
         const bool alreadyAttached = (uvm_thread_current() != nullptr);
         UvmThread* thread = alreadyAttached ? nullptr : uvm_thread_attach(uvm_get_root_domain());
+        struct ThreadDetachGuard
+        {
+            UvmThread* Thread;
+            ~ThreadDetachGuard() { if (Thread != nullptr) uvm_thread_detach(Thread); }
+        } detachGuard{ thread };
+
         g_ICallsReturnHandle = GetInternalCallsReturnHandles();
         System::HandleMetadataRequests();
-        if (thread != nullptr)
-            uvm_thread_detach(thread);
     }
 
     static std::atomic<Handle> s_UvmHandle{ 0 };
@@ -269,7 +280,18 @@ UvmAssembly** uvm_domain_get_assemblies(UvmDomain* domain, size_t* size)
 
 const char* uvm_assembly_get_name(UvmAssembly* uvmAssembly)
 {
-    return uvm_image_get_name(uvm_assembly_get_image(uvmAssembly));
+    if (uvmAssembly == nullptr)
+        return nullptr;
+    UvmImage* img = uvm_assembly_get_image(uvmAssembly);
+    return img != nullptr ? uvm_image_get_name(img) : nullptr;
+}
+
+static size_t StripDllSuffixLen(const char* name)
+{
+    size_t len = strlen(name);
+    if (len >= 4 && _stricmp(name + len - 4, ".dll") == 0)
+        len -= 4;
+    return len;
 }
 
 static bool AssemblyNameMatches(const char* imageName, const char* target)
@@ -277,14 +299,9 @@ static bool AssemblyNameMatches(const char* imageName, const char* target)
     if (imageName == nullptr || target == nullptr)
         return false;
 
-    if (_stricmp(imageName, target) == 0)
-        return true;
-
-    const size_t targetLen = strlen(target);
-    if (_strnicmp(imageName, target, targetLen) == 0 && _stricmp(imageName + targetLen, ".dll") == 0)
-        return true;
-
-    return false;
+    const size_t imgLen = StripDllSuffixLen(imageName);
+    const size_t targetLen = StripDllSuffixLen(target);
+    return imgLen == targetLen && _strnicmp(imageName, target, imgLen) == 0;
 }
 
 UvmAssembly* uvm_assembly_find(const char* name)
@@ -457,6 +474,8 @@ UvmClass* uvm_class_from_name(UvmImage* image, const char* namespaze, const char
 {
     if (image == nullptr || name == nullptr)
         return nullptr;
+    if (namespaze == nullptr)
+        namespaze = "";
 
     if (Aoi::Unity::IsMono())
     {
@@ -598,10 +617,14 @@ UvmClass* uvm_type_get_class(UvmType* type)
 
 UvmClass* uvm_class_from_system_type(UvmReflectionType* type)
 {
+    if (type == nullptr)
+        return nullptr;
+
     if (Aoi::Unity::IsMono())
     {
         static UvmType*(*s_ApiProc)(UvmReflectionType*) = (decltype(s_ApiProc))GetUvmProc("mono_reflection_type_get_type");
-        return uvm_type_get_class(s_ApiProc(type));
+        UvmType* monoType = s_ApiProc(type);
+        return monoType != nullptr ? uvm_type_get_class(monoType) : nullptr;
     }
     else
     {
@@ -748,16 +771,49 @@ void* uvm_class_get_static_field_data(UvmClass* klass)
         UvmVTable* vtable = uvm_class_vtable(uvm_domain_get(), klass);
         if (vtable == nullptr)
             return nullptr;
-        static void(*s_InitClass)(UvmVTable*) = (decltype(s_InitClass))::GetProcAddress((HMODULE)Aoi::Unity::GetUvmHandle(), "mono_runtime_class_init");
-        if (s_InitClass != nullptr)
-            s_InitClass(vtable);
+
+        static bool(*s_InitClassFull)(UvmVTable*, MonoError*) =
+            (decltype(s_InitClassFull))::GetProcAddress((HMODULE)Aoi::Unity::GetUvmHandle(), "mono_runtime_class_init_full");
+        static void(*s_ErrorCleanup)(MonoError*) =
+            (decltype(s_ErrorCleanup))::GetProcAddress((HMODULE)Aoi::Unity::GetUvmHandle(), "mono_error_cleanup");
+        static UvmException*(*s_ErrorToExc)(MonoError*) =
+            (decltype(s_ErrorToExc))::GetProcAddress((HMODULE)Aoi::Unity::GetUvmHandle(), "mono_error_convert_to_exception");
+
+        if (s_InitClassFull != nullptr)
+        {
+            MonoError err{};
+            if (!s_InitClassFull(vtable, &err) || err.ErrorCode != 0)
+            {
+                UvmException* exc = s_ErrorToExc != nullptr ? s_ErrorToExc(&err) : nullptr;
+                if (exc != nullptr)
+                    throw std::bit_cast<System::Exception>(exc);
+                if (s_ErrorCleanup != nullptr)
+                    s_ErrorCleanup(&err);
+                return nullptr;
+            }
+        }
+        else
+        {
+            static void(*s_InitClass)(UvmVTable*) = (decltype(s_InitClass))::GetProcAddress((HMODULE)Aoi::Unity::GetUvmHandle(), "mono_runtime_class_init");
+            if (s_InitClass != nullptr)
+                s_InitClass(vtable);
+        }
         return uvm_vtable_get_static_field_data(vtable);
     }
     else
     {
         static void(*s_InitClass)(UvmClass*) = (decltype(s_InitClass))::GetProcAddress((HMODULE)Aoi::Unity::GetUvmHandle(), "il2cpp_runtime_class_init");
         if (s_InitClass != nullptr)
-            s_InitClass(klass);
+        {
+            try
+            {
+                s_InitClass(klass);
+            }
+            catch (Il2CppExceptionWrapper ex)
+            {
+                throw std::bit_cast<System::Exception>(ex);
+            }
+        }
         static void*(*s_ApiProc)(UvmClass*) = (decltype(s_ApiProc))::GetProcAddress((HMODULE)Aoi::Unity::GetUvmHandle(), "il2cpp_class_get_static_field_data");
         return s_ApiProc != nullptr ? s_ApiProc(klass) : nullptr;
     }
@@ -795,12 +851,24 @@ UvmClass* uvm_field_get_parent(UvmField* field)
 
 void uvm_field_static_get_value(UvmField* field, void* value)
 {
+    if (field == nullptr || value == nullptr)
+        return;
+
     if (Aoi::Unity::IsMono())
     {
         static void(*s_ApiProc)(UvmVTable*, UvmField*, void*) = (decltype(s_ApiProc))GetUvmProc("mono_field_static_get_value");
 
-        UvmVTable* vtable = uvm_class_vtable(uvm_domain_get(), uvm_field_get_parent(field));
-        s_ApiProc(vtable, field, value);
+        UvmClass* parent = uvm_field_get_parent(field);
+        if (parent == nullptr)
+            return;
+
+        // Run .cctor for non-literal static fields so uninitialized classes don't return zeroed defaults.
+        if ((uvm_field_get_flags(field) & 0x0040) == 0)
+            (void)uvm_class_get_static_field_data(parent);
+
+        UvmVTable* vtable = uvm_class_vtable(uvm_domain_get(), parent);
+        if (vtable != nullptr)
+            s_ApiProc(vtable, field, value);
     }
     else
     {
@@ -956,7 +1024,7 @@ UvmType* uvm_signature_get_params(UvmMethodSignature* sig, void** iter)
     }
 }
 
-static void AppendAndFreeTypeName(UvmType* type, Aoi::StringBuilder<256>& sb)
+static void AppendAndFreeTypeName(UvmType* type, Aoi::StringBuilder<512>& sb)
 {
     if (type == nullptr)
         return;
@@ -967,7 +1035,7 @@ static void AppendAndFreeTypeName(UvmType* type, Aoi::StringBuilder<256>& sb)
     }
 }
 
-void uvm_method_signature_str(UvmMethod* method, Aoi::StringBuilder<256>& sb)
+void uvm_method_signature_str(UvmMethod* method, Aoi::StringBuilder<512>& sb)
 {
     if (method == nullptr)
         return;
@@ -1042,7 +1110,7 @@ UvmMethod* uvm_class_get_method_from_name(UvmClass* klass, Aoi::StringView name,
                 if (sig.Empty())
                     return method;
 
-                Aoi::StringBuilder<256> sb;
+                Aoi::StringBuilder<512> sb;
                 uvm_method_signature_str(method, sb);
 
                 if (sb.View().StartsWith(sig))
@@ -1143,6 +1211,12 @@ void* uvm_method_get_unmanaged_thunk(UvmMethod* method)
 
 UvmString* uvm_string_new_len(const char* str, uint32_t length)
 {
+    if (str == nullptr)
+    {
+        str = "";
+        length = 0;
+    }
+
     if (Aoi::Unity::IsMono())
     {
         static UvmString*(*s_ApiProc)(UvmDomain*, const char*, uint32_t) = (decltype(s_ApiProc))GetUvmProc("mono_string_new_len");
@@ -1158,6 +1232,12 @@ UvmString* uvm_string_new_len(const char* str, uint32_t length)
 
 UvmString* uvm_string_new_utf16(const wchar_t* str, uint32_t length)
 {
+    if (str == nullptr)
+    {
+        str = L"";
+        length = 0;
+    }
+
     if (Aoi::Unity::IsMono())
     {
         static UvmString*(*s_ApiProc)(UvmDomain*, const wchar_t*, uint32_t) = (decltype(s_ApiProc))GetUvmProc("mono_string_new_utf16");
@@ -1233,17 +1313,73 @@ uint32_t uvm_gchandle_new(UvmObject* obj, bool pinned)
 
 void uvm_runtime_object_init(UvmObject* obj)
 {
+    if (obj == nullptr)
+        return;
+
     if (Aoi::Unity::IsMono())
     {
+        static void(*s_InitChecked)(UvmObject*, MonoError*) =
+            (decltype(s_InitChecked))::GetProcAddress((HMODULE)Aoi::Unity::GetUvmHandle(), "mono_runtime_object_init_checked");
+        static void(*s_ErrorCleanup)(MonoError*) =
+            (decltype(s_ErrorCleanup))::GetProcAddress((HMODULE)Aoi::Unity::GetUvmHandle(), "mono_error_cleanup");
+        static UvmException*(*s_ErrorToExc)(MonoError*) =
+            (decltype(s_ErrorToExc))::GetProcAddress((HMODULE)Aoi::Unity::GetUvmHandle(), "mono_error_convert_to_exception");
+
+        if (s_InitChecked != nullptr)
+        {
+            MonoError err{};
+            s_InitChecked(obj, &err);
+            if (err.ErrorCode != 0)
+            {
+                UvmException* exc = s_ErrorToExc != nullptr ? s_ErrorToExc(&err) : nullptr;
+                if (exc != nullptr)
+                    throw std::bit_cast<System::Exception>(exc);
+                if (s_ErrorCleanup != nullptr)
+                    s_ErrorCleanup(&err);
+            }
+            return;
+        }
+
+        UvmClass* klass = uvm_object_get_class(obj);
+        UvmMethod* ctor = klass != nullptr ? uvm_class_get_method_from_name(klass, ".ctor", "System.Void()") : nullptr;
+        if (ctor != nullptr)
+        {
+            void* exc = nullptr;
+            void* thisArg = uvm_class_is_valuetype(uvm_method_get_class(ctor))
+                ? (void*)((char*)obj + sizeof(void*) * 2)
+                : (void*)obj;
+            uvm_runtime_invoke(ctor, thisArg, nullptr, &exc);
+            if (exc != nullptr)
+                throw std::bit_cast<System::Exception>(exc);
+            return;
+        }
+
         static void(*s_ApiProc)(UvmObject*) = (decltype(s_ApiProc))GetUvmProc("mono_runtime_object_init");
-        return s_ApiProc(obj);
+        s_ApiProc(obj);
     }
     else
     {
-        static void(*s_ApiProc)(UvmObject*) = (decltype(s_ApiProc))GetUvmProc("il2cpp_runtime_object_init");
-        return s_ApiProc(obj);
-    }
+        static void(*s_InitExc)(UvmObject*, UvmException**) =
+            (decltype(s_InitExc))::GetProcAddress((HMODULE)Aoi::Unity::GetUvmHandle(), "il2cpp_runtime_object_init_exception");
+        if (s_InitExc != nullptr)
+        {
+            UvmException* exc = nullptr;
+            s_InitExc(obj, &exc);
+            if (exc != nullptr)
+                throw std::bit_cast<System::Exception>(exc);
+            return;
+        }
 
+        static void(*s_ApiProc)(UvmObject*) = (decltype(s_ApiProc))GetUvmProc("il2cpp_runtime_object_init");
+        try
+        {
+            s_ApiProc(obj);
+        }
+        catch (Il2CppExceptionWrapper ex)
+        {
+            throw std::bit_cast<System::Exception>(ex);
+        }
+    }
 }
 
 void* uvm_array_new(UvmClass* eklass, size_t count)
@@ -1438,6 +1574,13 @@ UvmReflectionMethod* uvm_method_get_object(UvmMethod* method)
             {
                 MonoError err{};
                 result = s_ICall(method, type, 0, &err);
+                if (err.ErrorCode != 0)
+                {
+                    static void(*s_ErrorCleanup)(MonoError*) =
+                        (decltype(s_ErrorCleanup))::GetProcAddress((HMODULE)Aoi::Unity::GetUvmHandle(), "mono_error_cleanup");
+                    if (s_ErrorCleanup != nullptr)
+                        s_ErrorCleanup(&err);
+                }
             }
             else
             {
@@ -1509,6 +1652,13 @@ UvmReflectionField* uvm_field_get_object(UvmField* uvmField)
             {
                 MonoError err{};
                 result = s_ICall(uvmField, nullptr, &err);
+                if (err.ErrorCode != 0)
+                {
+                    static void(*s_ErrorCleanup)(MonoError*) =
+                        (decltype(s_ErrorCleanup))::GetProcAddress((HMODULE)Aoi::Unity::GetUvmHandle(), "mono_error_cleanup");
+                    if (s_ErrorCleanup != nullptr)
+                        s_ErrorCleanup(&err);
+                }
             }
             else
             {

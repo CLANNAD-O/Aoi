@@ -3,9 +3,11 @@
 #include <app.h>
 #include <proxy_exports.h>
 
-static unsigned int WINAPI Start(void* hDll)
+static DWORD WINAPI Start(LPVOID param)
 {
-    Aoi::App::Initialize((HMODULE)hDll);
+    HMODULE hDll = static_cast<HMODULE>(param);
+    if (!Aoi::App::Initialize(hDll))
+        ::FreeLibraryAndExitThread(hDll, 0);
     return 0;
 }
 
@@ -15,9 +17,20 @@ BOOL APIENTRY DllMain(HMODULE handle, DWORD reason, LPVOID reserved)
     {
         ::DisableThreadLibraryCalls(handle);
 
-        HANDLE hThread = (HANDLE)_beginthreadex(nullptr, 0, Start, (void*)handle, 0, nullptr);
-        if (hThread == nullptr)
+        // Hold an extra module reference while Start() runs so early FreeLibrary cannot unmap running code.
+        HMODULE selfRef = nullptr;
+        if (!::GetModuleHandleExW(
+                GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+                reinterpret_cast<LPCWSTR>(&DllMain),
+                &selfRef) || selfRef == nullptr)
             return FALSE;
+
+        HANDLE hThread = ::CreateThread(nullptr, 0, Start, selfRef, 0, nullptr);
+        if (hThread == nullptr)
+        {
+            ::FreeLibrary(selfRef);
+            return FALSE;
+        }
 
         ::CloseHandle(hThread);
     }

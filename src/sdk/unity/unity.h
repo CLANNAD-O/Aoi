@@ -149,7 +149,7 @@ uint32_t uvm_signature_get_param_count(UvmMethodSignature* sig);
 uint32_t uvm_method_get_param_count(UvmMethod* method);
 UvmType* uvm_method_get_param(UvmMethod* method, uint32_t index);
 UvmType* uvm_signature_get_params(UvmMethodSignature* sig, void** iter);
-void uvm_method_signature_str(UvmMethod* method, Aoi::StringBuilder<256>& sb);
+void uvm_method_signature_str(UvmMethod* method, Aoi::StringBuilder<512>& sb);
 UvmClass* uvm_class_get_parent(UvmClass* klass);
 UvmMethod* uvm_class_get_method_from_name(UvmClass* klass, Aoi::StringView name, Aoi::StringView sig);
 UvmMethod* uvm_object_get_virtual_method(UvmObject* obj, UvmMethod* method);

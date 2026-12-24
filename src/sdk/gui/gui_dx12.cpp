@@ -101,7 +101,7 @@ namespace Aoi::Gui
         void        DestroyTexture(Texture2D handle) override;
 
         void        OnBeforeResize();
-        void        OnAfterResize();
+        void        OnAfterResize(ID3D12CommandQueue* newQueue = nullptr);
 
     private:
         struct FrameContext
@@ -135,7 +135,17 @@ namespace Aoi::Gui
             UINT64          FenceValue = 0;
         };
 
+        struct ScopedCsLock
+        {
+            CRITICAL_SECTION& Cs;
+            explicit ScopedCsLock(CRITICAL_SECTION& cs) : Cs(cs) { ::EnterCriticalSection(&Cs); }
+            ~ScopedCsLock() { ::LeaveCriticalSection(&Cs); }
+            ScopedCsLock(const ScopedCsLock&) = delete;
+            ScopedCsLock& operator=(const ScopedCsLock&) = delete;
+        };
+
         void        CreateDescriptorHeaps();
+        void        WriteNullSrv(uint32 slot);
         void        CreateRootSignature();
         void        CreatePipelineState(DXGI_FORMAT rtvFormat);
         void        CreateBackBuffers();
@@ -180,6 +190,7 @@ namespace Aoi::Gui
         DXGI_FORMAT                 m_SlotFormat[kMaxSrvSlots]{};
         D3D12_RESOURCE_STATES       m_SlotState[kMaxSrvSlots]{};
         bool                        m_BackBuffersReady = false;
+        CRITICAL_SECTION            m_Lock{};
     };
 
     static DirectX12Backend* g_Dx12Backend = nullptr;
@@ -194,6 +205,8 @@ namespace Aoi::Gui
         , m_DeferredReleases(ctx.GeneralAlloc)
     {
         AOI_ASSERT(device != nullptr && commandQueue != nullptr && swapChain != nullptr);
+
+        ::InitializeCriticalSection(&m_Lock);
 
         m_Device->AddRef();
         m_CommandQueue->AddRef();
@@ -219,50 +232,64 @@ namespace Aoi::Gui
 
     DirectX12Backend::~DirectX12Backend()
     {
-        WaitForGpu();
-
-        for (PendingCopy& copy : m_PendingCopies)
         {
-            if (copy.UploadBuffer != nullptr)
-                copy.UploadBuffer->Release();
-        }
-        m_PendingCopies.ClearFree();
+            ScopedCsLock lock(m_Lock);
+            if (g_Dx12Backend == this)
+                g_Dx12Backend = nullptr;
 
-        for (DeferredRelease& item : m_DeferredReleases)
-        {
-            if (item.Resource != nullptr)
-                item.Resource->Release();
-        }
-        m_DeferredReleases.ClearFree();
+            WaitForGpu();
 
-        ReleaseBackBuffers();
-        for (FrameContext& frame : m_Frames)
-        {
-            if (frame.InstanceBuffer != nullptr)
+            for (PendingCopy& copy : m_PendingCopies)
             {
-                frame.InstanceBuffer->Unmap(0, nullptr);
-                frame.InstanceBuffer->Release();
+                if (copy.UploadBuffer != nullptr)
+                    copy.UploadBuffer->Release();
             }
-            if (frame.CommandAllocator != nullptr)
-                frame.CommandAllocator->Release();
+            m_PendingCopies.ClearFree();
+
+            for (DeferredRelease& item : m_DeferredReleases)
+            {
+                if (item.Resource != nullptr)
+                    item.Resource->Release();
+            }
+            m_DeferredReleases.ClearFree();
+
+            ReleaseBackBuffers();
+            for (FrameContext& frame : m_Frames)
+            {
+                if (frame.InstanceBuffer != nullptr)
+                {
+                    frame.InstanceBuffer->Unmap(0, nullptr);
+                    frame.InstanceBuffer->Release();
+                }
+                if (frame.CommandAllocator != nullptr)
+                    frame.CommandAllocator->Release();
+            }
+            m_Frames.ClearFree();
+
+            if (m_CommandList != nullptr) m_CommandList->Release();
+            if (m_PipelineState != nullptr) m_PipelineState->Release();
+            if (m_RootSignature != nullptr) m_RootSignature->Release();
+            if (m_VsBlob != nullptr) m_VsBlob->Release();
+            if (m_PsBlob != nullptr) m_PsBlob->Release();
+            if (m_SrvHeap != nullptr) m_SrvHeap->Release();
+            if (m_RtvHeap != nullptr) m_RtvHeap->Release();
+            if (m_Fence != nullptr) m_Fence->Release();
+            if (m_FenceEvent != nullptr) ::CloseHandle(m_FenceEvent);
+            if (m_SwapChain != nullptr) m_SwapChain->Release();
+            if (m_CommandQueue != nullptr) m_CommandQueue->Release();
+            if (m_Device != nullptr) m_Device->Release();
         }
-        m_Frames.ClearFree();
+        ::DeleteCriticalSection(&m_Lock);
+    }
 
-        if (m_CommandList != nullptr) m_CommandList->Release();
-        if (m_PipelineState != nullptr) m_PipelineState->Release();
-        if (m_RootSignature != nullptr) m_RootSignature->Release();
-        if (m_VsBlob != nullptr) m_VsBlob->Release();
-        if (m_PsBlob != nullptr) m_PsBlob->Release();
-        if (m_SrvHeap != nullptr) m_SrvHeap->Release();
-        if (m_RtvHeap != nullptr) m_RtvHeap->Release();
-        if (m_Fence != nullptr) m_Fence->Release();
-        if (m_FenceEvent != nullptr) ::CloseHandle(m_FenceEvent);
-        if (m_SwapChain != nullptr) m_SwapChain->Release();
-        if (m_CommandQueue != nullptr) m_CommandQueue->Release();
-        if (m_Device != nullptr) m_Device->Release();
-
-        if (g_Dx12Backend == this)
-            g_Dx12Backend = nullptr;
+    void DirectX12Backend::WriteNullSrv(uint32 slot)
+    {
+        D3D12_SHADER_RESOURCE_VIEW_DESC nullSrv{};
+        nullSrv.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        nullSrv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+        nullSrv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        nullSrv.Texture2D.MipLevels = 1;
+        m_Device->CreateShaderResourceView(nullptr, &nullSrv, GetSrvCpuHandle(slot));
     }
 
     void DirectX12Backend::CreateDescriptorHeaps()
@@ -280,12 +307,7 @@ namespace Aoi::Gui
 
         // Reserve slot 0 as a valid null SRV so t0 is always legally bound.
         m_SrvSlotUsed[0] = true;
-        D3D12_SHADER_RESOURCE_VIEW_DESC nullSrv{};
-        nullSrv.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-        nullSrv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
-        nullSrv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-        nullSrv.Texture2D.MipLevels = 1;
-        m_Device->CreateShaderResourceView(nullptr, &nullSrv, GetSrvCpuHandle(0));
+        WriteNullSrv(0);
     }
 
     void DirectX12Backend::CreateRootSignature()
@@ -434,6 +456,8 @@ namespace Aoi::Gui
 
     void DirectX12Backend::CreateBackBuffers()
     {
+        ReleaseBackBuffers();
+
         DXGI_SWAP_CHAIN_DESC sd{};
         HRESULT hr = m_SwapChain->GetDesc(&sd);
         if (FAILED(hr) || sd.BufferCount == 0)
@@ -532,12 +556,22 @@ namespace Aoi::Gui
 
     void DirectX12Backend::OnBeforeResize()
     {
+        ScopedCsLock lock(m_Lock);
         WaitForGpu();
         ReleaseBackBuffers();
     }
 
-    void DirectX12Backend::OnAfterResize()
+    void DirectX12Backend::OnAfterResize(ID3D12CommandQueue* newQueue)
     {
+        ScopedCsLock lock(m_Lock);
+        if (newQueue != nullptr && newQueue != m_CommandQueue)
+        {
+            WaitForGpu();
+            if (m_CommandQueue != nullptr)
+                m_CommandQueue->Release();
+            m_CommandQueue = newQueue;
+            m_CommandQueue->AddRef();
+        }
         CreateBackBuffers();
     }
 
@@ -685,6 +719,7 @@ namespace Aoi::Gui
 
     Texture2D DirectX12Backend::CreateTexture(TextureFormat format, const uint8* pixels, uint32 width, uint32 height, uint32 depth)
     {
+        ScopedCsLock lock(m_Lock);
         if (width == 0 || height == 0 || depth == 0)
             return Texture2D{};
 
@@ -791,6 +826,7 @@ namespace Aoi::Gui
 
     void DirectX12Backend::UpdateTextureRegion(Texture2D tex, const RectU& region, const uint8* src, uint32 srcPitch, uint32 arraySlice)
     {
+        ScopedCsLock lock(m_Lock);
         if (tex.Tex == nullptr || tex.View == nullptr || src == nullptr)
             return;
 
@@ -810,6 +846,7 @@ namespace Aoi::Gui
 
     void DirectX12Backend::DestroyTexture(Texture2D texture2D)
     {
+        ScopedCsLock lock(m_Lock);
         if (texture2D.Tex == nullptr)
             return;
 
@@ -836,6 +873,7 @@ namespace Aoi::Gui
         const uint32 slot = static_cast<uint32>(reinterpret_cast<uintptr_t>(texture2D.View));
         if (slot > 0 && slot < kMaxSrvSlots)
         {
+            WriteNullSrv(slot);
             m_SrvSlotUsed[slot] = false;
             m_SlotFormat[slot] = DXGI_FORMAT_UNKNOWN;
             m_SlotState[slot] = D3D12_RESOURCE_STATE_COMMON;
@@ -928,8 +966,23 @@ namespace Aoi::Gui
 
     void DirectX12Backend::Render()
     {
-        if (!m_BackBuffersReady || m_Frames.Empty() || m_CommandList == nullptr || m_PipelineState == nullptr)
+        ScopedCsLock lock(m_Lock);
+        if (m_Device == nullptr || m_Device->GetDeviceRemovedReason() != S_OK)
             return;
+
+        if (!m_BackBuffersReady)
+            CreateBackBuffers();
+
+        if (!m_BackBuffersReady || m_Frames.Empty() || m_PipelineState == nullptr)
+            return;
+
+        if (m_CommandList == nullptr)
+        {
+            HRESULT hr = m_Device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, m_Frames[0].CommandAllocator, nullptr, IID_PPV_ARGS(&m_CommandList));
+            if (FAILED(hr) || m_CommandList == nullptr)
+                return;
+            m_CommandList->Close();
+        }
 
         size_t totalItems = 0;
         for (Layer* layer : m_Context.Layers)
@@ -1035,10 +1088,12 @@ namespace Aoi::Gui
                     if (batch.ActionMask & RenderBatchAction_SetClipRect)
                     {
                         Rect clipRect = batch.ClipRect.Value();
-                        LONG left   = Clamp(static_cast<LONG>(clipRect.Min.X), 0L, Max(0L, maxW));
-                        LONG top    = Clamp(static_cast<LONG>(clipRect.Min.Y), 0L, Max(0L, maxH));
-                        LONG right  = Clamp(static_cast<LONG>(clipRect.Max.X), left, Max(left, maxW));
-                        LONG bottom = Clamp(static_cast<LONG>(clipRect.Max.Y), top, Max(top, maxH));
+                        const float maxWf = Max(0.f, vpSize.X);
+                        const float maxHf = Max(0.f, vpSize.Y);
+                        LONG left   = static_cast<LONG>(Clamp(clipRect.Min.X, 0.f, maxWf));
+                        LONG top    = static_cast<LONG>(Clamp(clipRect.Min.Y, 0.f, maxHf));
+                        LONG right  = static_cast<LONG>(Clamp(clipRect.Max.X, (float)left, maxWf));
+                        LONG bottom = static_cast<LONG>(Clamp(clipRect.Max.Y, (float)top, maxHf));
                         D3D12_RECT rect{ left, top, right, bottom };
                         m_CommandList->RSSetScissorRects(1, &rect);
                     }
@@ -1046,7 +1101,8 @@ namespace Aoi::Gui
                     if (batch.ActionMask & RenderBatchAction_SetTexture)
                     {
                         const uint32 texSlot = static_cast<uint32>(reinterpret_cast<uintptr_t>(batch.Texture));
-                        m_CommandList->SetGraphicsRootDescriptorTable(1, GetSrvGpuHandle(texSlot < kMaxSrvSlots ? texSlot : 0));
+                        const uint32 boundSlot = (texSlot < kMaxSrvSlots && m_SrvSlotUsed[texSlot]) ? texSlot : 0;
+                        m_CommandList->SetGraphicsRootDescriptorTable(1, GetSrvGpuHandle(boundSlot));
                     }
 
                     m_CommandList->DrawInstanced(6, static_cast<UINT>(batch.InstancesNum), 0, static_cast<UINT>(instanceOffset));
@@ -1060,7 +1116,11 @@ namespace Aoi::Gui
         }
 
         if (FAILED(m_CommandList->Close()))
+        {
+            m_CommandList->Release();
+            m_CommandList = nullptr;
             return;
+        }
 
         ID3D12CommandList* cmdLists[] = { m_CommandList };
         m_CommandQueue->ExecuteCommandLists(1, cmdLists);
@@ -1068,20 +1128,42 @@ namespace Aoi::Gui
 
         const UINT64 fenceValue = m_NextFenceValue++;
         if (SUCCEEDED(m_CommandQueue->Signal(m_Fence, fenceValue)))
-            frame.FenceValue = fenceValue;
-
-        for (PendingCopy& copy : m_PendingCopies)
         {
-            if (copy.UploadBuffer != nullptr)
-                m_DeferredReleases.PushBack(DeferredRelease{ copy.UploadBuffer, fenceValue });
+            frame.FenceValue = fenceValue;
+            for (PendingCopy& copy : m_PendingCopies)
+            {
+                if (copy.UploadBuffer != nullptr)
+                    m_DeferredReleases.PushBack(DeferredRelease{ copy.UploadBuffer, fenceValue });
+            }
+            m_PendingCopies.Clear();
         }
-        m_PendingCopies.Clear();
+        else if (m_Device->GetDeviceRemovedReason() != S_OK)
+        {
+            for (PendingCopy& copy : m_PendingCopies)
+            {
+                if (copy.UploadBuffer != nullptr)
+                    copy.UploadBuffer->Release();
+            }
+            m_PendingCopies.Clear();
+            m_BackBuffersReady = false;
+        }
+        else
+        {
+            // Keep upload buffers alive until a later successful Signal/WaitForGpu rather than tracking an unsignaled fence.
+            for (PendingCopy& copy : m_PendingCopies)
+            {
+                if (copy.UploadBuffer != nullptr)
+                    m_DeferredReleases.PushBack(DeferredRelease{ copy.UploadBuffer, m_NextFenceValue });
+            }
+            m_PendingCopies.Clear();
+        }
     }
 
     extern void Initialize(Handle hwnd);
 
     void Initialize(Handle hwnd, ID3D12Device* device, ID3D12CommandQueue* commandQueue, IDXGISwapChain3* swapChain, LogFile* logger)
     {
+        ScopedContextExclusiveLock lock;
         AOI_ASSERT(g_Context == nullptr && "Context already initialized");
 
         g_Context = New<Context>();
@@ -1097,13 +1179,15 @@ namespace Aoi::Gui
 
     void OnBeforeResizeDX12()
     {
+        ScopedContextSharedLock lock;
         if (g_Dx12Backend != nullptr)
             g_Dx12Backend->OnBeforeResize();
     }
 
-    void OnAfterResizeDX12()
+    void OnAfterResizeDX12(ID3D12CommandQueue* newQueue)
     {
+        ScopedContextSharedLock lock;
         if (g_Dx12Backend != nullptr)
-            g_Dx12Backend->OnAfterResize();
+            g_Dx12Backend->OnAfterResize(newQueue);
     }
 }

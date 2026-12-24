@@ -15,7 +15,7 @@ namespace Aoi::App
         Lang Language = Lang_Eng;
     };
 
-    void                 Initialize(HMODULE module);
+    bool                 Initialize(HMODULE module);
     HMODULE              Module();
     Aoi::LogFile&        Logger();
     Aoi::IniFile&        Config();

@@ -294,7 +294,9 @@ namespace Unity
         inline RetT CallInjected(System::MethodInfoWrapper& method, const ObjT& obj, Args... args)
         {
             if ((method.Flags & System::MethodAttributes::Static) != 0)
-                return method.InternalCall<RetT>(args...);
+                return method.InternalCall<RetT>(obj.GetCachedPtr(), args...);
+            if (obj == null)
+                System::ThrowHelper::ThrowNullRefException();
             return method.InternalCall<RetT>(obj, args...);
         }
     }
@@ -369,10 +371,10 @@ namespace Unity
         static System::Type             typeof();
     };
 
-    class Time : public Object
+    class Time : public System::Object
     {
     public:
-        using Object::Object;
+        using System::Object::Object;
 
         static System::Type             typeof();
 

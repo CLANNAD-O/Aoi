@@ -188,7 +188,9 @@ namespace Aoi::Menu
         Aoi::Gui::LinearAnim& state = Aoi::Gui::GetState<Aoi::Gui::LinearAnim>(id);
 
         const float deltaTime = Aoi::Gui::GetDeltaTime();
-        if (Aoi::Gui::IsItemHovered(id))
+        const bool hovered = !disabled && Aoi::Gui::IsItemHovered(id);
+        const bool active = !disabled && Aoi::Gui::IsItemActive(id);
+        if (hovered)
         {
             Aoi::Gui::SetMouseIcon(Aoi::Gui::MouseIcon_Hand);
             state.Elapse(deltaTime, 0.1f);
@@ -196,10 +198,10 @@ namespace Aoi::Menu
         else
             state.Elapse(-deltaTime, 0.1f);
 
-        Aoi::uint8 c = Aoi::Gui::IsItemActive(id) ? 0xB5 : Aoi::Lerp(0xC2, 0xFF, state.Progress);
+        Aoi::uint8 c = active ? 0xB5 : Aoi::Lerp(0xC2, 0xFF, state.Progress);
         Aoi::Gui::DrawString(ICONS_FONT, L"\uF013", bounds.Min, h, {.Color = Aoi::Gui::Color(c, c, c, 0xFF)});
 
-        return Aoi::Gui::IsItemClicked(id);
+        return !disabled && Aoi::Gui::IsItemClicked(id);
     }
 
     struct ToggleState
@@ -227,7 +229,10 @@ namespace Aoi::Menu
         if (enabled)
             Aoi::Gui::Interact(id, bounds);
 
-        if (Aoi::Gui::IsItemHovered(id))
+        const bool hovered = enabled && Aoi::Gui::IsItemHovered(id);
+        const bool clicked = enabled && Aoi::Gui::IsItemClicked(id);
+
+        if (hovered)
         {
             state.HoverAnim.Elapse(deltaTime, 0.1f);
             Aoi::Gui::SetMouseIcon(Aoi::Gui::MouseIcon_Hand);
@@ -235,7 +240,7 @@ namespace Aoi::Menu
         else
             state.HoverAnim.Elapse(-deltaTime, 0.1f);
 
-        if (Aoi::Gui::IsItemClicked(id))
+        if (clicked)
             value = !value;
 
         const float outlineOff = Aoi::Round(Aoi::Lerp(0.f, 2_px, state.HoverAnim.Progress));
@@ -259,7 +264,7 @@ namespace Aoi::Menu
             Aoi::Gui::DrawCircle(circlePos, 7_px, {.FillColor = cicleCol});
         }
 
-        return Aoi::Gui::IsItemClicked(id);
+        return clicked;
     }
 
     bool ToggleEx(size_t id, bool& value, Aoi::WStringView text, Aoi::WStringView desc, ToggleExParams params)
@@ -282,7 +287,7 @@ namespace Aoi::Menu
                     Aoi::Gui::BeginVertical(3_px);
                     {
                         Aoi::Gui::Space((toggleSize.Y - settingSize) / 2.f);
-                        if (SettingsBtn(id + 1, params.Disabled))
+                        if (SettingsBtn(Aoi::Hash(&id, sizeof(id), 0x94D049BB133111EBULL), params.Disabled))
                             OpenPopup(params.SettingsId, Aoi::Gui::GetCursorPos());
                     }
                     Aoi::Gui::EndVertical();
@@ -329,18 +334,18 @@ namespace Aoi::Menu
         const Aoi::Vector2 padding = {12_px, 5_px};
 
         const Aoi::Vector2 textSize = Aoi::Gui::CalcTextSize(MAIN_FONT, label, fontH);
-        const Aoi::Vector2 btnSize = {Aoi::Max(textSize.X + padding.X * 2.f, params.MinW), textSize.Y + padding.Y * 2.f};
+        Aoi::Vector2 descSize{};
+        if (!desc.Empty())
+            descSize = Aoi::Gui::CalcTextSize(DESC_FONT, desc, fontH);
+
+        const float contentW = Aoi::Max(textSize.X, descSize.X) + padding.X * 2.f;
+        const Aoi::Vector2 btnSize = {Aoi::Max(contentW, params.MinW), textSize.Y + padding.Y * 2.f};
 
         Aoi::Rect bounds;
         bounds.Min = Aoi::Gui::GetCursorPos();
         bounds.Max = bounds.Min + btnSize;
-
-        Aoi::Vector2 descSize{};
         if (!desc.Empty())
-        {
-            descSize = Aoi::Gui::CalcTextSize(DESC_FONT, desc, fontH);
             bounds.Max.Y += descSize.Y;
-        }
 
         Aoi::Gui::PlaceItem(bounds.GetSize());
         if (!Aoi::Gui::IsItemVisible(bounds))
@@ -353,7 +358,9 @@ namespace Aoi::Menu
 
         Aoi::Gui::Color bg = 0x2B2B2BFF;
         Aoi::Gui::Color fg = 0xC8C8C8FF;
-        if (!Aoi::Gui::IsItemActive(id))
+        const bool active = params.Enabled && Aoi::Gui::IsItemActive(id);
+        const bool hovered = params.Enabled && Aoi::Gui::IsItemHovered(id);
+        if (!active)
         {
             constexpr Aoi::Gui::LinearColor fromBg = 0x282828FF;
             constexpr Aoi::Gui::LinearColor toBg = 0x343434FF;
@@ -365,7 +372,7 @@ namespace Aoi::Menu
         }
 
         const float deltaTime = Aoi::Gui::GetDeltaTime();
-        if (Aoi::Gui::IsItemHovered(id))
+        if (hovered)
         {
             state.Elapse(deltaTime, 0.1f);
             Aoi::Gui::SetMouseIcon(Aoi::Gui::MouseIcon_Hand);
@@ -386,7 +393,7 @@ namespace Aoi::Menu
         if (!params.Enabled)
             Aoi::Gui::DrawRect(bounds.Min, bounds.Max, {.FillColor = Theme::DisabledMaskCol});
 
-        return Aoi::Gui::IsItemClicked(id);
+        return params.Enabled && Aoi::Gui::IsItemClicked(id);
     }
 
     void Image(Aoi::Gui::TextureHandle tex, Aoi::Vector2 customSize)
@@ -440,7 +447,7 @@ namespace Aoi::Menu
         }
 
         const Aoi::WStringView icon = {&icon16, 1};
-        const Aoi::Gui::Color labelColor = active ? 0xFFF5F2F0 
+        const Aoi::Gui::Color labelColor = active ? 0xF0F2F5FF
             : Aoi::Lerp(Aoi::Gui::LinearColor(0x9299A8FF), Aoi::Gui::LinearColor(0xF0F2F5FF), state.Progress).ToColor();
 
         Aoi::Vector2 posCursor = btnBounds.Min;
@@ -457,11 +464,27 @@ namespace Aoi::Menu
         return Aoi::Gui::IsItemClicked(id);
     }
 
+    namespace
+    {
+        constexpr size_t kChildIdSaltPanel    = 0x517CC1B727220A95ULL;
+        constexpr size_t kChildIdSaltSettings = 0x94D049BB133111EBULL;
+        constexpr size_t kChildIdSaltModal    = 0xBF58476D1CE4E5B9ULL;
+
+        size_t DeriveChildId(size_t id, size_t salt)
+        {
+            return Aoi::Hash(&id, sizeof(id), salt);
+        }
+
+        Aoi::Vector<bool> g_PanelSkipStack;
+        Aoi::Vector<bool> g_ModalSkipStack;
+    }
+
     void BeginPanel(size_t id)
     {
         Aoi::Gui::BeginContainer(id, {.FitY = true});
         const Aoi::Vector2 containerSize = Aoi::Gui::GetContentRegionAvail();
-        if (containerSize.Y > 0.f)
+        const bool pushedSkip = !(containerSize.Y > 0.f);
+        if (!pushedSkip)
         {
             const Aoi::Vector2 a = Aoi::Gui::GetCursorPos();
             const Aoi::Vector2 b = a + containerSize;
@@ -469,11 +492,12 @@ namespace Aoi::Menu
         }
         else
             Aoi::Gui::PushSkipDrawing();
+        g_PanelSkipStack.PushBack(pushedSkip);
 
         Aoi::Gui::BeginHorizontal();
         const float padding = 12_px;
         Aoi::Gui::Space(padding);
-        Aoi::Gui::BeginContainer(id + 1, {.W = containerSize.X - padding * 2.f, .H = 15.f, .FitY = true});
+        Aoi::Gui::BeginContainer(DeriveChildId(id, kChildIdSaltPanel), {.W = containerSize.X - padding * 2.f, .H = 15.f, .FitY = true});
         Aoi::Gui::BeginVertical(padding);
         Aoi::Gui::Dummy({0.f, 0.f});
     }
@@ -485,15 +509,25 @@ namespace Aoi::Menu
         Aoi::Gui::EndContainer();
         Aoi::Gui::EndHorizontal();
 
-        if (Aoi::Gui::IsDrawingSkipped())
-            Aoi::Gui::PopSkipDrawing();
+        if (!g_PanelSkipStack.Empty())
+        {
+            const bool pushedSkip = g_PanelSkipStack.Last();
+            g_PanelSkipStack.PopBack();
+            if (pushedSkip)
+                Aoi::Gui::PopSkipDrawing();
+        }
 
         Aoi::Gui::EndContainer();
     }
 
     int SliderConvertInt(int min, int max, float m)
     {
-        return Aoi::Clamp(min + (int)Aoi::Round((float)(max - min) * m), min, max);
+        if (min >= max)
+            return min;
+        const double cm = static_cast<double>(Aoi::Clamp(m, 0.f, 1.f));
+        const double span = static_cast<double>(max) - static_cast<double>(min);
+        const int val = static_cast<int>(static_cast<double>(min) + ::round(span * cm));
+        return Aoi::Clamp(val, min, max);
     }
 
     float SliderConvertFloat(float min, float max, float m)
@@ -512,13 +546,15 @@ namespace Aoi::Menu
     //    return Clamp(finalVal, min, max);
     //}
 
-    void ButtonBeh(size_t id, Aoi::Gui::Color& bg, Aoi::Gui::Color& fg)
+    void ButtonBeh(size_t id, Aoi::Gui::Color& bg, Aoi::Gui::Color& fg, bool enabled = true)
     {
         Aoi::Gui::LinearAnim& state = Aoi::Gui::GetState<Aoi::Gui::LinearAnim>(id);
 
         bg = 0x2B2B2BFF;
         fg = 0xC8C8C8FF;
-        if (!Aoi::Gui::IsItemActive(id))
+        const bool active = enabled && Aoi::Gui::IsItemActive(id);
+        const bool hovered = enabled && Aoi::Gui::IsItemHovered(id);
+        if (!active)
         {
             constexpr Aoi::Gui::LinearColor fromBg = 0x282828FF;
             constexpr Aoi::Gui::LinearColor toBg = 0x343434FF;
@@ -530,7 +566,7 @@ namespace Aoi::Menu
         }
 
         const float deltaTime = Aoi::Gui::GetDeltaTime();
-        if (Aoi::Gui::IsItemHovered(id))
+        if (hovered)
         {
             state.Elapse(deltaTime, 0.1f);
             Aoi::Gui::SetMouseIcon(Aoi::Gui::MouseIcon_Hand);
@@ -543,6 +579,7 @@ namespace Aoi::Menu
     {
         const float fontH = Theme::DescFontSize * Aoi::Gui::G.ScaleFactor;
         const Aoi::Vector2 padding = {12_px, 5_px};
+        const float iconGap = padding.X * 0.5f;
 
         const Aoi::Vector2 textSize = Aoi::Gui::CalcTextSize(MAIN_FONT, text, fontH);
         Aoi::Vector2 btnSize = textSize + padding * 2.f;
@@ -551,11 +588,17 @@ namespace Aoi::Menu
         bounds.Min = Aoi::Gui::GetCursorPos();
         bounds.Max = bounds.Min + btnSize;
 
-        if (params.Icon != 0)
+        Aoi::Vector2 iconSize{};
+        bool hasValidIcon = false;
+        if (params.Icon != Aoi::kSizeMax)
         {
-            Aoi::Vector2 iconSize = Aoi::Gui::GetImageSize(params.Icon);
-            bounds.Max.X += padding.X + (textSize.Y * (iconSize.X / iconSize.Y));
-            btnSize = bounds.GetSize();
+            iconSize = Aoi::Gui::GetImageSize(params.Icon);
+            if (iconSize.X > 0.f && iconSize.Y > 0.f)
+            {
+                hasValidIcon = true;
+                bounds.Max.X += iconGap + (textSize.Y * (iconSize.X / iconSize.Y));
+                btnSize = bounds.GetSize();
+            }
         }
 
         if (btnSize.X > Aoi::Gui::GetContentRegionAvail().X)
@@ -575,28 +618,26 @@ namespace Aoi::Menu
             Aoi::Gui::Interact(id, bounds);
 
         Aoi::Gui::Color bg, fg;
-        ButtonBeh(id, bg, fg);
+        ButtonBeh(id, bg, fg, !params.Disabled);
 
         Aoi::Gui::DrawRect(bounds.Min, bounds.Max, {.FillColor = bg, .Rounding = 5_px});
 
         Aoi::Vector2 drawPos = bounds.Min + padding;
-        if (params.Icon != 0)
+        if (hasValidIcon)
         {
-            Aoi::Vector2 iconSize = Aoi::Gui::GetImageSize(params.Icon);
-
             Aoi::Vector2 iconBR;
             iconBR.X = drawPos.X + textSize.Y * (iconSize.X / iconSize.Y);
             iconBR.Y = drawPos.Y + textSize.Y;
             Aoi::Gui::DrawImage(params.Icon, drawPos, iconBR);
 
-            drawPos.X = iconBR.X + padding.X / 2.f;
+            drawPos.X = iconBR.X + iconGap;
         }
         Aoi::Gui::DrawString(MAIN_FONT, text, drawPos, fontH, {.Color = fg});
 
         if (params.Disabled)
             Aoi::Gui::DrawRect(bounds.Min, bounds.Max, {.FillColor = Theme::DisabledMaskCol});
 
-        return Aoi::Gui::IsItemClicked(id);
+        return !params.Disabled && Aoi::Gui::IsItemClicked(id);
     }
 
     bool DropdownBtn(size_t id, Aoi::WStringView preview, float w)
@@ -630,11 +671,17 @@ namespace Aoi::Menu
         return Aoi::Gui::IsItemClicked(id);
     }
 
-    struct PopupState { bool Opened, IsFirstFrame; Aoi::Vector2 Pos; };
+    struct PopupState { bool Opened = false; bool IsFirstFrame = false; size_t DismissedActiveId = 0; Aoi::Vector2 Pos{}; };
 
     void OpenPopup(size_t id, const Aoi::Vector2& pos)
     {
         PopupState& state = Aoi::Gui::GetState<PopupState>(id);
+        if (state.DismissedActiveId != 0 && Aoi::Gui::G.ClickedItemId == state.DismissedActiveId)
+        {
+            state.DismissedActiveId = 0;
+            return;
+        }
+        state.DismissedActiveId = 0;
         state.Opened = state.IsFirstFrame = true;
         state.Pos = pos;
     }
@@ -643,6 +690,7 @@ namespace Aoi::Menu
     {
         PopupState& state = Aoi::Gui::GetState<PopupState>(id);
         state.Opened = false;
+        state.DismissedActiveId = 0;
     }
 
     bool BeginDropList(size_t id, const Aoi::Vector2& size)
@@ -663,6 +711,7 @@ namespace Aoi::Menu
         if (!state.IsFirstFrame && Aoi::Gui::IsLmbJustPressed() && !bounds.Contains(Aoi::Gui::GetMousePos()))
         {
             state.Opened = false;
+            state.DismissedActiveId = Aoi::Gui::G.ActiveItemId;
             Aoi::Gui::RestoreLayer();
             return false;
         }
@@ -685,7 +734,7 @@ namespace Aoi::Menu
             .ThumbHovCol = 0x4F4F4FFF,
             .ThumbActiveCol = 0x4F4F4FFF
         };
-        Aoi::Gui::BeginContainer(id, {.W = size.X, .H = size.Y - r * 2.f, .Clip = true, .ScrollY = true, .Style = ScrollSt});
+        Aoi::Gui::BeginContainer(id, {.W = size.X, .H = Aoi::Max(1.f, size.Y - r * 2.f), .Clip = true, .ScrollY = true, .Style = ScrollSt});
         Aoi::Gui::BeginVertical();
 
         return true;
@@ -711,30 +760,38 @@ namespace Aoi::Menu
         Aoi::Gui::BeginContainer(id, {.FitX = true, .FitY = true});
         Aoi::Rect bounds = Aoi::Gui::GetContainerBounds();
 
-        Aoi::Gui::Interact(id + 1, Aoi::Gui::GetViewportBounds());
+        const size_t backdropId = DeriveChildId(id, kChildIdSaltModal);
+        Aoi::Gui::Interact(backdropId, Aoi::Gui::GetViewportBounds());
         Aoi::Gui::Interact(id, bounds);
 
-        if (Aoi::Gui::IsItemPressed(id + 1))
+        if (Aoi::Gui::IsItemPressed(backdropId))
             state.Opened = false;
 
         if (Aoi::Gui::IsItemActive(id))
             state.Pos += Aoi::Gui::GetMouseDeltaPos();
 
-        if (bounds.GetSize().X > 0)
+        const bool pushedSkip = !(bounds.GetSize().X > 0.f);
+        if (!pushedSkip)
         {
             const float r = 5_px;
             Aoi::Gui::DrawRect(bounds.Min, bounds.Max, {.FillColor = Theme::PopupBg, .Rounding = r});
         }
         else
             Aoi::Gui::PushSkipDrawing();
+        g_ModalSkipStack.PushBack(pushedSkip);
 
         return true;
     }
 
     void EndModal()
     {
-        if (Aoi::Gui::IsDrawingSkipped())
-            Aoi::Gui::PopSkipDrawing();
+        if (!g_ModalSkipStack.Empty())
+        {
+            const bool pushedSkip = g_ModalSkipStack.Last();
+            g_ModalSkipStack.PopBack();
+            if (pushedSkip)
+                Aoi::Gui::PopSkipDrawing();
+        }
 
         Aoi::Gui::EndContainer();
         Aoi::Gui::RestoreLayer();
@@ -777,8 +834,7 @@ namespace Aoi::Menu
         if (!params.Disabled)
             Aoi::Gui::Interact(id, bounds);
 
-        bool active = Aoi::Gui::IsItemActive(id);
-        bool hovered = Aoi::Gui::IsItemHovered(id);
+        bool hovered = !params.Disabled && Aoi::Gui::IsItemHovered(id);
         Aoi::Gui::Color bg = selected ? 0x333333FF : (hovered ? 0x2B2B2BFF : 0x282828FF);
         Aoi::Gui::Color fg = selected ? Aoi::Gui::Color::White : 0xC8C8C8FF;
 
@@ -796,11 +852,13 @@ namespace Aoi::Menu
         if (params.Disabled)
             Aoi::Gui::DrawRect(bounds.Min, bounds.Max, {.FillColor = Theme::DisabledMaskCol});
 
-        return Aoi::Gui::IsItemClicked(id);
+        return !params.Disabled && Aoi::Gui::IsItemClicked(id);
     }
 
     float CalcWidgetEqWidth(size_t nWidgets)
     {
+        if (nWidgets == 0)
+            return 0.f;
         const float spacing = Aoi::Gui::GetLayoutSpacing();
         return (Aoi::Gui::GetContentRegionAvail().X - spacing * float(nWidgets - 1)) / (float)nWidgets;
     }
@@ -838,7 +896,9 @@ namespace Aoi::Menu
 
         Aoi::Gui::Color bg = 0x2B2B2BFF;
         Aoi::Gui::Color fg = 0xC8C8C8FF;
-        if (!Aoi::Gui::IsItemActive(id))
+        const bool active = enabled && Aoi::Gui::IsItemActive(id);
+        const bool hovered = enabled && Aoi::Gui::IsItemHovered(id);
+        if (!active)
         {
             constexpr Aoi::Gui::LinearColor fromBg = 0x282828FF;
             constexpr Aoi::Gui::LinearColor toBg = 0x343434FF;
@@ -850,7 +910,7 @@ namespace Aoi::Menu
         }
 
         const float deltaTime = Aoi::Gui::GetDeltaTime();
-        if (Aoi::Gui::IsItemHovered(id))
+        if (hovered)
         {
             state.Elapse(deltaTime, 0.1f);
             Aoi::Gui::SetMouseIcon(Aoi::Gui::MouseIcon_Hand);
@@ -864,7 +924,7 @@ namespace Aoi::Menu
         if (!enabled)
             Aoi::Gui::DrawRect(bounds.Min, bounds.Max, {.FillColor = Theme::DisabledMaskCol});
 
-        return Aoi::Gui::IsItemPressedRepeat(id);
+        return enabled && Aoi::Gui::IsItemPressedRepeat(id);
     }
 
     bool Hotkey(size_t id, int& key, bool allowUnbind)
@@ -882,14 +942,18 @@ namespace Aoi::Menu
 
         Aoi::Gui::PlaceItem(btnSize);
         if (!Aoi::Gui::IsItemVisible(bounds))
+        {
+            if (Overlay::KeyListenerId() == id)
+                Overlay::KeyListenerId() = 0;
             return false;
+        }
 
         double& state = Aoi::Gui::GetState<double>(id);
 
         Aoi::Gui::Interact(id, bounds);
         if (Aoi::Gui::IsItemClicked(id))
         {
-            Overlay::KeyListenerId() = (Overlay::KeyListenerId() == 0) ? id : 0;
+            Overlay::KeyListenerId() = (Overlay::KeyListenerId() == id) ? 0 : id;
             state = Aoi::Gui::GetTime();
         }
         if (Aoi::Gui::IsItemHovered(id))
@@ -993,9 +1057,28 @@ namespace Aoi::Menu
         bool changed = false;
         Aoi::Gui::BeginHorizontal(5_px);
         {
-            changed = Checkbox(id, val);
-            LabelAlignedByH(MAIN_FONT, text, Theme::DescFontSize * Aoi::Gui::G.ScaleFactor, Aoi::Gui::Color(val ? 0xB0B0B0FF : 0x8D8D8DFF), Aoi::Gui::Scale(Theme::CheckboxSize));
-            Aoi::Gui::Interact(id, Aoi::Gui::GetLayoutBounds());
+            const float size = Theme::CheckboxSize * Aoi::Gui::G.ScaleFactor;
+            const Aoi::Rect boxBounds = Aoi::Rect::FromPosSize(Aoi::Gui::GetCursorPos(), {size, size});
+            Aoi::Gui::PlaceItem(boxBounds.GetSize());
+            const bool boxVisible = Aoi::Gui::IsItemVisible(boxBounds);
+
+            LabelAlignedByH(MAIN_FONT, text, Theme::DescFontSize * Aoi::Gui::G.ScaleFactor, Aoi::Gui::Color(val ? 0xB0B0B0FF : 0x8D8D8DFF), size);
+
+            const Aoi::Rect rowBounds = Aoi::Gui::GetLayoutBounds();
+            if (Aoi::Gui::IsItemVisible(rowBounds))
+            {
+                Aoi::Gui::Interact(id, rowBounds);
+                if (Aoi::Gui::IsItemClicked(id))
+                {
+                    val = !val;
+                    changed = true;
+                }
+                if (Aoi::Gui::IsItemHovered(id))
+                    Aoi::Gui::SetMouseIcon(Aoi::Gui::MouseIcon_Hand);
+            }
+
+            if (boxVisible)
+                Aoi::Gui::DrawRect(boxBounds.Min, boxBounds.Max, {.FillColor = val ? Theme::ActiveColor : Theme::FrameColor, .Rounding = 5_px});
         }
         Aoi::Gui::EndHorizontal();
 

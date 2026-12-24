@@ -60,6 +60,7 @@ namespace Aoi::Gui
 
     static Glyph& FindOrLoadGlyph(Font& font, char16 sym, float sz);
     static Glyph& FindOrLoadGlyph(Font& font, char16 sym, uint32 sz);
+    static Font* ResolveFont(FontHandle hFont);
 
     static Layer* FindLayerById(size_t id);
     void Initialize(Handle hwnd);
@@ -81,6 +82,22 @@ namespace Aoi::Gui
     static SRWLOCK g_WndMsgWriteLock = SRWLOCK_INIT;
     static Aoi::String g_KeyToName[256];
     static thread_local int t_InternalInputDepth = 0;
+    static thread_local bool t_FrameLockHeld = false;
+
+    void LockContextShared()      { ::AcquireSRWLockShared(&g_ContextLock); }
+    void UnlockContextShared()    { ::ReleaseSRWLockShared(&g_ContextLock); }
+    void LockContextExclusive()   { ::AcquireSRWLockExclusive(&g_ContextLock); }
+    void UnlockContextExclusive() { ::ReleaseSRWLockExclusive(&g_ContextLock); }
+
+    static void FlushPendingDestroyTextures()
+    {
+        if (g_Context == nullptr || g_Context->Backend == nullptr || g_Context->PendingDestroyTextures.Empty())
+            return;
+
+        for (const Texture2D& tex : g_Context->PendingDestroyTextures)
+            g_Context->Backend->DestroyTexture(tex);
+        g_Context->PendingDestroyTextures.Clear();
+    }
 
     struct InternalInputScope
     {
@@ -95,18 +112,47 @@ namespace Aoi::Gui
 
     void RefreshViewportScale()
     {
+        ScopedContextSharedLock lock;
         if (g_Initialized.load(std::memory_order_acquire) && g_Context != nullptr)
             g_Context->ScaleDirty.store(true, std::memory_order_release);
     }
 
+    FrameScope::FrameScope()
+    {
+        BeginFrame();
+        m_Active = t_FrameLockHeld;
+    }
+
+    FrameScope::~FrameScope()
+    {
+        if (t_FrameLockHeld)
+        {
+            FlushPendingDestroyTextures();
+            t_FrameLockHeld = false;
+            UnlockContextShared();
+        }
+    }
+
     void BeginFrame()
     {
-        ::AcquireSRWLockShared(&g_ContextLock);
-        if (g_Context == nullptr)
+        AOI_ASSERT(!t_FrameLockHeld && "Nested BeginFrame() call");
+        LockContextShared();
+
+        bool commitLock = false;
+        struct RollbackGuard
         {
-            ::ReleaseSRWLockShared(&g_ContextLock);
+            bool& Commit;
+            ~RollbackGuard()
+            {
+                if (!Commit)
+                    UnlockContextShared();
+            }
+        } rollback{ commitLock };
+
+        if (g_Context == nullptr)
             return;
-        }
+
+        FlushPendingDestroyTextures();
 
         {
             Timer& timer = g_Context->Timer;
@@ -118,15 +164,21 @@ namespace Aoi::Gui
             timer.Time += timer.DeltaTime;
             timer.TotalTicksLastFrame = totalTicksThisFrame;
 
-            timer.FramerateSecPerFrameAccum += timer.DeltaTime - timer.FramerateSecPerFrame[timer.FramerateSecPerFrameIdx];
             timer.FramerateSecPerFrame[timer.FramerateSecPerFrameIdx] = timer.DeltaTime;
             timer.FramerateSecPerFrameCount = Max(timer.FramerateSecPerFrameCount, ++timer.FramerateSecPerFrameIdx);
             timer.FramerateSecPerFrameIdx %= (int)_countof(timer.FramerateSecPerFrame);
+
+            float accum = 0.f;
+            for (int i = 0; i < timer.FramerateSecPerFrameCount; ++i)
+                accum += timer.FramerateSecPerFrame[i];
+            timer.FramerateSecPerFrameAccum = accum;
         }
 
         {
             Mouse& mouse = g_Context->Mouse;
             mouse.PrevLmbDown = mouse.LmbDown;
+            mouse.LmbPressedThisFrame = false;
+            mouse.LmbReleasedThisFrame = false;
             mouse.DeltaPos = mouse.DeltaWheel = Vector2();
             mouse.PrevIcon.store(mouse.Icon, std::memory_order_release);
             mouse.Icon = MouseIcon_Arrow;
@@ -153,6 +205,8 @@ namespace Aoi::Gui
 
         g_Context->KeysPressedThisFrame.Clear();
         g_Context->CharsPressedThisFrame.Clear();
+        for (uint32 vkIdx = 0; vkIdx < 256; ++vkIdx)
+            g_Context->KeysData[vkIdx].PressedThisFrame = false;
         ProcessWndMsgs(*g_Context);
 
         {
@@ -204,17 +258,26 @@ namespace Aoi::Gui
             G.ScaleFactor = g_Context->Viewport.ScaleFactor;
         }
 
-        ::ReleaseSRWLockShared(&g_ContextLock);
+        t_FrameLockHeld = true;
+        commitLock = true;
     }
 
     void EndFrame()
     {
-        ::AcquireSRWLockShared(&g_ContextLock);
-        if (g_Context == nullptr)
+        if (!t_FrameLockHeld)
+            LockContextShared();
+
+        struct FrameUnlockGuard
         {
-            ::ReleaseSRWLockShared(&g_ContextLock);
+            ~FrameUnlockGuard()
+            {
+                t_FrameLockHeld = false;
+                UnlockContextShared();
+            }
+        } unlockGuard;
+
+        if (g_Context == nullptr)
             return;
-        }
 
         for (Layer* layer : g_Context->Layers)
         {
@@ -236,17 +299,14 @@ namespace Aoi::Gui
 
         std::sort(g_Context->Layers.begin(), g_Context->Layers.end(), [](Layer* l1, Layer* l2) { return l1->ZOrder < l2->ZOrder; });
         g_Context->Backend->Render();
-        ::ReleaseSRWLockShared(&g_ContextLock);
+        FlushPendingDestroyTextures();
     }
 
     void Shutdown()
     {
-        ::AcquireSRWLockExclusive(&g_ContextLock);
+        ScopedContextExclusiveLock lock;
         if (g_Context == nullptr)
-        {
-            ::ReleaseSRWLockExclusive(&g_ContextLock);
             return;
-        }
 
         g_Initialized.store(false, std::memory_order_release);
 
@@ -254,11 +314,13 @@ namespace Aoi::Gui
         for (Layer* layer : g_Context->Layers)                  { Delete(g_Context->GeneralAlloc, layer); }
         for (size_t i = 0; i < g_Context->Fonts.Size(); ++i)    { UnloadFont((FontHandle)i); }
         for (size_t i = 0; i < g_Context->Textures.Size(); ++i) { UnloadImage((TextureHandle)i); }
+        FlushPendingDestroyTextures();
 
         g_Context->Layers.ClearFree();
         g_Context->LayerStack.ClearFree();
         g_Context->Fonts.ClearFree();
         g_Context->Textures.ClearFree();
+        g_Context->PendingDestroyTextures.ClearFree();
         g_Context->StatePools.ClearFree();
         g_Context->KeysPressedThisFrame.ClearFree();
         g_Context->CharsPressedThisFrame.ClearFree();
@@ -280,7 +342,7 @@ namespace Aoi::Gui
         if (g_Context->DWriteFactory != nullptr)
             g_Context->DWriteFactory->Release();
 
-        if (g_Context->ShouldCoUninitialize)
+        if (g_Context->ShouldCoUninitialize && ::GetCurrentThreadId() == g_Context->CoInitThreadId)
             CoUninitialize();
 
         Delete(g_Context->GeneralAlloc, g_Context->Backend);
@@ -296,7 +358,6 @@ namespace Aoi::Gui
 
         Delete(g_Context);
         g_Context = nullptr;
-        ::ReleaseSRWLockExclusive(&g_ContextLock);
     }
 
     bool Initialized()
@@ -318,32 +379,24 @@ namespace Aoi::Gui
 
     Handle GetMouseTexture()
     {
-        ::AcquireSRWLockShared(&g_ContextLock);
-        if (!g_Initialized.load(std::memory_order_acquire) || g_Context == nullptr)
-        {
-            ::ReleaseSRWLockShared(&g_ContextLock);
-            return (Handle)::LoadCursorW(nullptr, IDC_ARROW);
-        }
-
-        const MouseIcon icon = g_Context->Mouse.PrevIcon.load(std::memory_order_acquire);
-
-        if (icon == MouseIcon_Default)
-        {
-            ::ReleaseSRWLockShared(&g_ContextLock);
-            return (Handle)::GetCursor();
-        }
-
-        if (icon == MouseIcon_None)
-        {
-            ::ReleaseSRWLockShared(&g_ContextLock);
-            return 0;
-        }
-
+        MouseIcon icon = MouseIcon_Arrow;
         HCURSOR hCustomCursor = nullptr;
-        if (icon >= 0 && icon < MouseIcon_COUNT)
-            hCustomCursor = (HCURSOR)g_Context->Mouse.Textures[icon];
+        {
+            ScopedContextSharedLock lock;
+            if (!g_Initialized.load(std::memory_order_acquire) || g_Context == nullptr)
+                return (Handle)::LoadCursorW(nullptr, IDC_ARROW);
 
-        ::ReleaseSRWLockShared(&g_ContextLock);
+            icon = g_Context->Mouse.PrevIcon.load(std::memory_order_acquire);
+
+            if (icon == MouseIcon_Default)
+                return (Handle)::GetCursor();
+
+            if (icon == MouseIcon_None)
+                return 0;
+
+            if (icon >= 0 && icon < MouseIcon_COUNT)
+                hCustomCursor = (HCURSOR)g_Context->Mouse.Textures[icon].load(std::memory_order_acquire);
+        }
 
         if (hCustomCursor != nullptr)
             return (Handle)hCustomCursor;
@@ -395,7 +448,7 @@ namespace Aoi::Gui
         AOI_ASSERT(g_Context != nullptr);
         if (icon < 0 || icon >= MouseIcon_COUNT)
             return;
-        g_Context->Mouse.Textures[icon] = tex;
+        g_Context->Mouse.Textures[icon].store(tex, std::memory_order_release);
     }
 
     void SetMouseTextureFromRes(MouseIcon icon, Handle hModule, int res)
@@ -403,28 +456,22 @@ namespace Aoi::Gui
         AOI_ASSERT(g_Context != nullptr);
         if (icon < 0 || icon >= MouseIcon_COUNT)
             return;
-        g_Context->Mouse.Textures[icon] = (Handle)::LoadCursor((HMODULE)hModule, MAKEINTRESOURCE(res));
+        g_Context->Mouse.Textures[icon].store((Handle)::LoadCursor((HMODULE)hModule, MAKEINTRESOURCE(res)), std::memory_order_release);
     }
 
     //
 
     long HandleWndMsg(void* hwnd, uint32 msg, uintptr wParam, uint64 lParam)
     {
-        ::AcquireSRWLockShared(&g_ContextLock);
+        ScopedContextSharedLock lock;
         if (!g_Initialized.load(std::memory_order_acquire) || g_Context == nullptr)
-        {
-            ::ReleaseSRWLockShared(&g_ContextLock);
             return 0;
-        }
 
         const HWND targetHwnd = (HWND)g_Context->Viewport.Hwnd;
         const bool sameWindow = (targetHwnd == nullptr) || (hwnd == nullptr) || ((HWND)hwnd == targetHwnd) ||
                                 (::GetAncestor((HWND)hwnd, GA_ROOT) == targetHwnd);
         if (!sameWindow && msg != WM_ACTIVATEAPP && msg != WM_DISPLAYCHANGE)
-        {
-            ::ReleaseSRWLockShared(&g_ContextLock);
             return 0;
-        }
 
         WndMsg newMsg
         {
@@ -462,7 +509,6 @@ namespace Aoi::Gui
             }
         }
 
-        ::ReleaseSRWLockShared(&g_ContextLock);
         return 0;
     }
 
@@ -720,7 +766,10 @@ namespace Aoi::Gui
         if (size < 1.f || IsDrawingSkipped())
             return;
 
-        Font& font = *g_Context->Fonts[(size_t)hFont];
+        Font* fontPtr = ResolveFont(hFont);
+        if (fontPtr == nullptr)
+            return;
+        Font& font = *fontPtr;
 
         Vector2 glyphPos = Round(pos);
         size_t len = text.Length();
@@ -779,7 +828,10 @@ namespace Aoi::Gui
         if (clicked)
             state.CursorPos = (mousePos.X <= textPos.X) ? 0 : len;
 
-        Font& font = *g_Context->Fonts[(size_t)hFont];
+        Font* fontPtr = ResolveFont(hFont);
+        if (fontPtr == nullptr)
+            return false;
+        Font& font = *fontPtr;
         float caretVisualX = textPos.X;
         bool changed = false;
 
@@ -850,7 +902,10 @@ namespace Aoi::Gui
                     }
                 }
 
-                textPos = AddGlyphToLayer(GetCurrentLayer(), glyph, textPos, fontH, {.Color = params.TextColor});
+                if (!IsDrawingSkipped())
+                    textPos = AddGlyphToLayer(GetCurrentLayer(), glyph, textPos, fontH, {.Color = params.TextColor});
+                else
+                    textPos.X += Round(glyph.Advance);
             }
         }
 
@@ -1082,6 +1137,8 @@ namespace Aoi::Gui
         Vector2 layoutPos = cursorPos;
 
         const size_t prevScrollId = currentLayer.CurrentScrollId;
+        bool subtractedScrollX = false;
+        bool subtractedScrollY = false;
 
         if (flags > ContainerFlag_Clip)
         {
@@ -1112,6 +1169,7 @@ namespace Aoi::Gui
                 }
 
                 bounds.Max.X -= params.Style.TrackWidth;
+                subtractedScrollY = true;
                 layoutPos.Y -= Floor(scroll.Offset.Y);
             }
 
@@ -1120,6 +1178,7 @@ namespace Aoi::Gui
                 currentLayer.CurrentScrollId = id; 
 
                 bounds.Max.Y -= params.Style.TrackWidth;
+                subtractedScrollX = true;
                 layoutPos.X -= Floor(scroll.Offset.X);
             }
         }
@@ -1129,6 +1188,7 @@ namespace Aoi::Gui
         Layout& currentLayout = currentLayer.CurrentLayout;
         currentLayout.CursorPos = layoutPos;
         currentLayout.Bounds = Rect(layoutPos, layoutPos);
+        currentLayout.Spacing = 0.f;
         currentLayout.Type = LayoutType::Container;
 
         currentLayer.ContainerStack.PushBack(currentContainer);
@@ -1136,6 +1196,8 @@ namespace Aoi::Gui
         currentContainer.Id = id;
         currentContainer.PrevScrollId = prevScrollId;
         currentContainer.Flags = flags;
+        currentContainer.SubtractedScrollX = subtractedScrollX;
+        currentContainer.SubtractedScrollY = subtractedScrollY;
 
         if ((flags & ContainerFlag_Clip))
             PushClipRect(bounds);
@@ -1158,7 +1220,7 @@ namespace Aoi::Gui
         float minY = state.Bounds.Min.Y;
         float maxY = state.Bounds.Max.Y;
 
-        if (posY > minY && posY < maxY)
+        if (posY >= minY && posY <= maxY)
             state.Scroll.TargetOffsetY = posY - minY;
     }
 
@@ -1185,9 +1247,9 @@ namespace Aoi::Gui
         bool yScrollVisible = currentContainer.ScrollY() && (height > maxHeight || currentContainer.ScrollVisible());
         bool xScrollVisible = currentContainer.ScrollX() && (width > maxWidth || currentContainer.ScrollVisible());
         Vector2 realSize = currentContainer.Bounds.GetSize();
-        if (yScrollVisible)
+        if (currentContainer.SubtractedScrollY && state != nullptr)
             realSize.X += state->Scroll.Style.TrackWidth;
-        if (xScrollVisible)
+        if (currentContainer.SubtractedScrollX && state != nullptr)
             realSize.Y += state->Scroll.Style.TrackWidth;
 
         currentLayout = currentLayer.LayoutStack.Last();
@@ -1216,18 +1278,25 @@ namespace Aoi::Gui
                     height = Max(height, maxHeight);
 
                     bool firstFrameVisible = scroll.Offset.Y < 0.f;
-                    scroll.Offset.Y = Max(0.f, Min(scroll.Offset.Y, height - maxHeight));
+                    const float maxOffsetY = Max(0.f, height - maxHeight);
+                    scroll.Offset.Y = Clamp(scroll.Offset.Y, 0.f, maxOffsetY);
 
                     Rect trackBounds;
                     trackBounds.Min = currentLayer.CurrentContainer.Bounds.GetTR();
                     trackBounds.Max = currentLayer.CurrentContainer.Bounds.GetBR() + Vector2(trackWidth, 0.f);
                     const float trackH = trackBounds.GetSize().Y;
+                    const float usableTrackH = Max(0.f, trackH - padding * 2.f);
 
-                    if (trackH > 0.f && height > 0.f)
+                    if (usableTrackH > 0.f && height > 0.f)
                     {
+                        const float minThumbH = Min(usableTrackH, 20_px);
+                        const float thumbH = Clamp(maxHeight / height * usableTrackH, minThumbH, usableTrackH);
+                        const float travelH = Max(0.f, usableTrackH - thumbH);
+                        const float normY = (maxOffsetY > 0.f) ? (scroll.Offset.Y / maxOffsetY) : 0.f;
+
                         Rect thumbBounds;
-                        thumbBounds.Min = trackBounds.Min + Vector2(padding, scroll.Offset.Y / height * trackH + padding);
-                        thumbBounds.Max = thumbBounds.Min + Vector2(thumbWidth, Max(0.f, maxHeight / height * trackH - padding * 2.f));
+                        thumbBounds.Min = trackBounds.Min + Vector2(padding, padding + normY * travelH);
+                        thumbBounds.Max = thumbBounds.Min + Vector2(thumbWidth, thumbH);
 
                         InterRes trackHitTest = Interact(internalId, trackBounds);
                         InterRes thumbHitTest = Interact(internalId + 1, thumbBounds);
@@ -1243,7 +1312,7 @@ namespace Aoi::Gui
                             DrawRect(thumbBounds.Min, thumbBounds.Max, {.FillColor = thumbColor, .Rounding = 5_px});
                         }
 
-                        UpdateWheelScroll(currentContainer.Id, *state, maxHeight, height - maxHeight);
+                        UpdateWheelScroll(currentContainer.Id, *state, maxHeight, maxOffsetY);
 
                         if (trackHitTest.Pressed && (float)g_Context->Timer.Time - scroll.LastTimeHeldY > 0.2f)
                         {
@@ -1257,16 +1326,16 @@ namespace Aoi::Gui
                             scroll.TargetOffsetY += delta;
                         }
 
-                        if (thumbHitTest.Active)
+                        if (thumbHitTest.Active && travelH > 0.f)
                         {
-                            float delta = g_Context->Mouse.DeltaPos.Y / trackH * height;
+                            float delta = g_Context->Mouse.DeltaPos.Y / travelH * maxOffsetY;
                             scroll.Offset.Y += delta;
                             scroll.TargetOffsetY += delta;
                         }
                     }
 
-                    scroll.Offset.Y = Clamp(scroll.Offset.Y, 0.f, height - maxHeight);
-                    scroll.TargetOffsetY = Clamp(scroll.TargetOffsetY, 0.f, height - maxHeight);
+                    scroll.Offset.Y = Clamp(scroll.Offset.Y, 0.f, maxOffsetY);
+                    scroll.TargetOffsetY = Clamp(scroll.TargetOffsetY, 0.f, maxOffsetY);
                 }
                 else
                 {
@@ -1283,18 +1352,25 @@ namespace Aoi::Gui
                     width = Max(width, maxWidth);
 
                     bool firstFrameVisible = scroll.Offset.X < 0.f;
-                    scroll.Offset.X = Max(0.f, Min(scroll.Offset.X, width - maxWidth));
+                    const float maxOffsetX = Max(0.f, width - maxWidth);
+                    scroll.Offset.X = Clamp(scroll.Offset.X, 0.f, maxOffsetX);
 
                     Rect trackBounds;
                     trackBounds.Min = currentContainer.Bounds.GetBL();
                     trackBounds.Max = currentContainer.Bounds.GetBR() + Vector2(0.f, trackWidth);
                     const float trackW = trackBounds.GetSize().X;
+                    const float usableTrackW = Max(0.f, trackW - padding * 2.f);
 
-                    if (trackW > 0.f && width > 0.f)
+                    if (usableTrackW > 0.f && width > 0.f)
                     {
+                        const float minThumbW = Min(usableTrackW, 20_px);
+                        const float thumbW = Clamp(maxWidth / width * usableTrackW, minThumbW, usableTrackW);
+                        const float travelW = Max(0.f, usableTrackW - thumbW);
+                        const float normX = (maxOffsetX > 0.f) ? (scroll.Offset.X / maxOffsetX) : 0.f;
+
                         Rect thumbBounds;
-                        thumbBounds.Min = trackBounds.Min + Vector2(scroll.Offset.X / width * trackW + padding, padding);
-                        thumbBounds.Max = thumbBounds.Min + Vector2(Max(0.f, maxWidth / width * trackW - padding * 2.f), thumbWidth);
+                        thumbBounds.Min = trackBounds.Min + Vector2(padding + normX * travelW, padding);
+                        thumbBounds.Max = thumbBounds.Min + Vector2(thumbW, thumbWidth);
 
                         InterRes trackHitTest = Interact(internalId + 2, trackBounds);
                         InterRes thumbHitTest = Interact(internalId + 3, thumbBounds);
@@ -1318,11 +1394,11 @@ namespace Aoi::Gui
                             if (g_Context->Mouse.Pos.X > thumbBounds.Max.X) scroll.Offset.X += maxWidth;
                         }
 
-                        if (thumbHitTest.Active)
-                            scroll.Offset.X += g_Context->Mouse.DeltaPos.X / trackW * width;
+                        if (thumbHitTest.Active && travelW > 0.f)
+                            scroll.Offset.X += g_Context->Mouse.DeltaPos.X / travelW * maxOffsetX;
                     }
 
-                    scroll.Offset.X = Clamp(scroll.Offset.X, 0.f, width - maxWidth);
+                    scroll.Offset.X = Clamp(scroll.Offset.X, 0.f, maxOffsetX);
                 }
                 else
                     scroll.Offset.X = -1;
@@ -1360,7 +1436,10 @@ namespace Aoi::Gui
         if (size < 1.f)
             return {};
 
-        Font& font = *g_Context->Fonts[(size_t)hFont];
+        Font* fontPtr = ResolveFont(hFont);
+        if (fontPtr == nullptr)
+            return {};
+        Font& font = *fontPtr;
         size = Round(size);
 
         Vector2 textSize = {0.f, Round(font.LineHeight * size)};
@@ -1380,15 +1459,9 @@ namespace Aoi::Gui
             }
 
             const Glyph& glyph = FindOrLoadGlyph(font, wc, (uint32)size);
-
-            if (i + 1 == len)
-            {
-                curLineWidth += glyph.OffX + (float)glyph.W;
-            }
-            else
-            {
-                curLineWidth += glyph.Advance * spacing;
-            }
+            const float adv = Round(glyph.Advance * spacing);
+            const bool isLineEnd = (i + 1 == len) || (text[i + 1] == '\n');
+            curLineWidth += isLineEnd ? Max(adv, glyph.OffX + (float)glyph.W) : adv;
         }
 
         textSize.X = Max(textSize.X, curLineWidth);
@@ -1401,7 +1474,10 @@ namespace Aoi::Gui
         if (h < 1.f)
             return {};
 
-        Font& font = *g_Context->Fonts[(size_t)hFont];
+        Font* fontPtr = ResolveFont(hFont);
+        if (fontPtr == nullptr)
+            return {};
+        Font& font = *fontPtr;
         h = Round(h);
 
         const Glyph& glyph = FindOrLoadGlyph(font, sym, (uint32)h);
@@ -1412,7 +1488,10 @@ namespace Aoi::Gui
     {
         AOI_ASSERT(g_Context != nullptr);
 
-        Font& font = *g_Context->Fonts[(size_t)hFont];
+        Font* fontPtr = ResolveFont(hFont);
+        if (fontPtr == nullptr)
+            return {};
+        Font& font = *fontPtr;
         fontH = Round(fontH);
 
         return FontMetrics
@@ -1428,24 +1507,24 @@ namespace Aoi::Gui
     {
         AOI_ASSERT(g_Context != nullptr);
 
-        Font& font = *g_Context->Fonts[(size_t)hFont];
-        return font.LineHeight * fontH;
+        Font* fontPtr = ResolveFont(hFont);
+        return fontPtr != nullptr ? fontPtr->LineHeight * fontH : 0.f;
     }
 
     float GetFontAscent(FontHandle hFont, float fontH)
     {
         AOI_ASSERT(g_Context != nullptr);
 
-        Font& font = *g_Context->Fonts[(size_t)hFont];
-        return font.Ascent * fontH;
+        Font* fontPtr = ResolveFont(hFont);
+        return fontPtr != nullptr ? fontPtr->Ascent * fontH : 0.f;
     }
 
     float GetFontCapHeight(FontHandle hFont, float fontH)
     {
         AOI_ASSERT(g_Context != nullptr);
 
-        Font& font = *g_Context->Fonts[(size_t)hFont];
-        return font.CapHeight * fontH;
+        Font* fontPtr = ResolveFont(hFont);
+        return fontPtr != nullptr ? fontPtr->CapHeight * fontH : 0.f;
     }
 
     FontHandle LoadFont(Span<const uint8> rawData, FontWeight fallbackWeight)
@@ -1559,8 +1638,10 @@ namespace Aoi::Gui
         res = factory->RegisterFontFileLoader(loader);
         AOI_PANIC(SUCCEEDED(res), g_Context->Logger, L"RegisterFontFileLoader failed: %08X", res);
 
+        static std::atomic<uint64> s_NextWoffKey{ 1 };
+        const uint64 fontKey = s_NextWoffKey.fetch_add(1, std::memory_order_relaxed);
         ComPtr<IDWriteFontFile> fontFile = nullptr;
-        res = factory->CreateCustomFontFileReference(loader, sizeof(void*), loader, &fontFile);
+        res = factory->CreateCustomFontFileReference(&fontKey, sizeof(fontKey), loader, &fontFile);
         AOI_PANIC(SUCCEEDED(res) && fontFile != nullptr, g_Context->Logger, L"CreateCustomFontFileReference failed: %08X", res);
 
         BOOL isSupported = FALSE;
@@ -1573,7 +1654,11 @@ namespace Aoi::Gui
         IDWriteFontFace* pFontFace = nullptr;
         IDWriteFontFile* files[] = { fontFile.Get() };
         res = factory->CreateFontFace(faceType, 1, files, 0, DWRITE_FONT_SIMULATIONS_NONE, &pFontFace);
-        factory->UnregisterFontFileLoader(loader);
+        if (FAILED(res) || pFontFace == nullptr)
+        {
+            factory->UnregisterFontFileLoader(loader);
+            loader->Release();
+        }
         AOI_PANIC(SUCCEEDED(res) && pFontFace != nullptr, g_Context->Logger, L"CreateFontFace (WOFF) failed: %08X", res);
 
         DWRITE_FONT_METRICS metrics;
@@ -1642,11 +1727,24 @@ namespace Aoi::Gui
         return (FontHandle)(g_Context->Fonts.Size() - 1);
     }
 
+    static Font* ResolveFont(FontHandle hFont)
+    {
+        if (g_Context == nullptr)
+            return nullptr;
+        const size_t idx = static_cast<size_t>(hFont);
+        if (idx >= g_Context->Fonts.Size())
+            return nullptr;
+        return g_Context->Fonts[idx];
+    }
+
     void UnloadFont(FontHandle hFont)
     {
         AOI_ASSERT(g_Context != nullptr);
+        const size_t idx = static_cast<size_t>(hFont);
+        if (idx >= g_Context->Fonts.Size())
+            return;
 
-        if (Font*& font = g_Context->Fonts[(size_t)hFont])
+        if (Font*& font = g_Context->Fonts[idx])
         {
             font->Glyphs.ClearFree();
             font->Kernings.ClearFree();
@@ -1657,7 +1755,12 @@ namespace Aoi::Gui
             }
             font->FallbackFaces.ClearFree();
             font->FontFace->Release();
-            if (font->WoffLoader) font->WoffLoader->Release();
+            if (font->WoffLoader)
+            {
+                if (g_Context->DWriteFactory != nullptr)
+                    g_Context->DWriteFactory->UnregisterFontFileLoader(font->WoffLoader);
+                font->WoffLoader->Release();
+            }
             Delete(g_Context->FontAlloc, font);
             font = nullptr;
         }
@@ -1667,6 +1770,13 @@ namespace Aoi::Gui
     {
         Glyph& glyph = font.Glyphs.FindOrAdd({sym, size});
         if (glyph.Baked) return glyph;
+
+        if (size == 0)
+        {
+            glyph = {};
+            glyph.Baked = true;
+            return glyph;
+        }
 
         IDWriteFontFace* face = font.FontFace;
         uint32 codePoint = (uint32)sym;
@@ -1727,64 +1837,73 @@ namespace Aoi::Gui
         bool atlasSpaceOk = true;
         if (w > 0 && h > 0 && analysis != nullptr)
         {
-            if (atlas.CurX + w + 1 >= kBitmapSize)
+            const bool oversizedGlyph = (w + 2 >= kBitmapSize || h + 2 >= kBitmapSize);
+            if (oversizedGlyph)
             {
-                atlas.CurX = 1;
-                atlas.CurY += atlas.LineH + 1;
-                atlas.LineH = 0;
-            }
-
-            if (atlas.CurY + h + 1 >= kBitmapSize || atlas.CurX + w + 1 >= kBitmapSize)
-            {
-                const bool oversizedGlyph = (w + 2 >= kBitmapSize || h + 2 >= kBitmapSize);
-                if (!oversizedGlyph)
-                {
-                    atlasSpaceOk = false;
-                    atlas.NeedsReset = true;
-                }
                 w = 0;
                 h = 0;
             }
             else
             {
-                uint32 bufferSize = w * h;
-                uint8* alphaBuffer = (uint8*)Alloc(g_Context->FontAlloc, bufferSize);
-                memset(alphaBuffer, 0, bufferSize);
+                uint32 targetX = atlas.CurX;
+                uint32 targetY = atlas.CurY;
+                uint32 nextLineH = atlas.LineH;
+                if (targetX + w + 1 >= kBitmapSize)
+                {
+                    targetX = 1;
+                    targetY += atlas.LineH + 1;
+                    nextLineH = 0;
+                }
 
-                analysis->CreateAlphaTexture(DWRITE_TEXTURE_ALIASED_1x1, &rect, alphaBuffer, bufferSize);
+                if (targetY + h + 1 >= kBitmapSize || targetX + w + 1 >= kBitmapSize)
+                {
+                    atlasSpaceOk = false;
+                    atlas.NeedsReset = true;
+                    w = 0;
+                    h = 0;
+                }
+                else
+                {
+                    atlas.CurX = targetX;
+                    atlas.CurY = targetY;
+                    atlas.LineH = nextLineH;
 
-                for (uint32 y = 0; y < h; ++y)
-                    for (uint32 x = 0; x < w; ++x)
-                        atlas.Pixels[(atlas.CurY + y) * kBitmapSize + (atlas.CurX + x)] = g_Context->GammaLUT[alphaBuffer[y * w + x]];
-                Free(g_Context->FontAlloc, alphaBuffer);
+                    uint32 bufferSize = w * h;
+                    uint8* alphaBuffer = (uint8*)Alloc(g_Context->FontAlloc, bufferSize);
+                    if (alphaBuffer != nullptr)
+                    {
+                        memset(alphaBuffer, 0, bufferSize);
+                        analysis->CreateAlphaTexture(DWRITE_TEXTURE_ALIASED_1x1, &rect, alphaBuffer, bufferSize);
 
-                atlas.DirtyRect.MinX = Min(atlas.DirtyRect.MinX, atlas.CurX);
-                atlas.DirtyRect.MinY = Min(atlas.DirtyRect.MinY, atlas.CurY);
-                atlas.DirtyRect.MaxX = Max(atlas.DirtyRect.MaxX, atlas.CurX + w);
-                atlas.DirtyRect.MaxY = Max(atlas.DirtyRect.MaxY, atlas.CurY + h);
+                        for (uint32 y = 0; y < h; ++y)
+                            for (uint32 x = 0; x < w; ++x)
+                                atlas.Pixels[(atlas.CurY + y) * kBitmapSize + (atlas.CurX + x)] = g_Context->GammaLUT[alphaBuffer[y * w + x]];
+                        Free(g_Context->FontAlloc, alphaBuffer);
+
+                        atlas.DirtyRect.MinX = Min(atlas.DirtyRect.MinX, atlas.CurX);
+                        atlas.DirtyRect.MinY = Min(atlas.DirtyRect.MinY, atlas.CurY);
+                        atlas.DirtyRect.MaxX = Max(atlas.DirtyRect.MaxX, atlas.CurX + w);
+                        atlas.DirtyRect.MaxY = Max(atlas.DirtyRect.MaxY, atlas.CurY + h);
+                    }
+                    else
+                    {
+                        w = 0;
+                        h = 0;
+                    }
+                }
             }
         }
 
-        DWRITE_FONT_METRICS fontMetrics;
+        DWRITE_FONT_METRICS fontMetrics{};
         face->GetMetrics(&fontMetrics);
-        DWRITE_GLYPH_METRICS glyphMetrics;
-        face->GetGdiCompatibleGlyphMetrics
-        (
-            (float)size, 
-            1.0f,
-            nullptr,
-            true,
-            &glyphIndex, 
-            1, 
-            &glyphMetrics, 
-            false
-        );
+        DWRITE_GLYPH_METRICS glyphMetrics{};
+        const HRESULT metricsHr = face->GetDesignGlyphMetrics(&glyphIndex, 1, &glyphMetrics, false);
 
-        float scale = (float)size / (float)fontMetrics.designUnitsPerEm;
+        const float scale = (fontMetrics.designUnitsPerEm > 0) ? ((float)size / (float)fontMetrics.designUnitsPerEm) : 0.f;
 
         glyph.W = (int)w;
         glyph.H = (int)h;
-        glyph.Advance = Round((float)glyphMetrics.advanceWidth * scale);
+        glyph.Advance = SUCCEEDED(metricsHr) ? Round((float)glyphMetrics.advanceWidth * scale) : 0.f;
         glyph.OffX = (float)rect.left;
         glyph.OffY = Round((font.Ascent * (float)size)) + (float)rect.top;
 
@@ -1802,7 +1921,8 @@ namespace Aoi::Gui
             glyph.UV0 = {};
             glyph.UV1 = {};
         }
-        glyph.Baked = atlasSpaceOk;
+        // Mark baked even on overflow so repeated glyphs do not re-rasterize in the same frame before ResetFontAtlas().
+        glyph.Baked = true;
 
         if (analysis != nullptr)
             analysis->Release();
@@ -1819,10 +1939,12 @@ namespace Aoi::Gui
     {
         AOI_ASSERT(g_Context != nullptr);
 
-        Font& font = *g_Context->Fonts[(size_t)hFont];
+        Font* fontPtr = ResolveFont(hFont);
+        if (fontPtr == nullptr || size == 0)
+            return;
 
         for (char16 sym = from; sym < to; ++sym)
-            FindOrLoadGlyph(font, sym, size);
+            FindOrLoadGlyph(*fontPtr, sym, size);
     }
 
     static bool ConvertImageToBytes(Span<const uint8> rawImage, Vector<uint8>& outPixels, uint32& outW, uint32& outH)
@@ -1831,6 +1953,14 @@ namespace Aoi::Gui
         outH = 0;
         if (rawImage.Data() == nullptr || rawImage.Size() == 0)
             return false;
+
+        const HRESULT coHr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+        const bool shouldUninit = SUCCEEDED(coHr);
+        struct CoScope
+        {
+            bool Uninit;
+            ~CoScope() { if (Uninit) CoUninitialize(); }
+        } coScope{ shouldUninit };
 
         ComPtr<IWICImagingFactory> pFactory;
         HRESULT hr = CoCreateInstance(CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&pFactory));
@@ -1920,7 +2050,10 @@ namespace Aoi::Gui
         Texture2D& tex = g_Context->Textures[idx];
         if (tex.Tex != nullptr || tex.View != nullptr)
         {
-            g_Context->Backend->DestroyTexture(tex);
+            if (t_FrameLockHeld)
+                g_Context->PendingDestroyTextures.PushBack(tex);
+            else
+                g_Context->Backend->DestroyTexture(tex);
             tex = {};
         }
     }
@@ -2153,6 +2286,7 @@ namespace Aoi::Gui
 
         HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
         ctx.ShouldCoUninitialize = SUCCEEDED(hr);
+        ctx.CoInitThreadId = ::GetCurrentThreadId();
     }
 
     static void InitKeyNames()
@@ -2254,7 +2388,11 @@ namespace Aoi::Gui
             {
                 case WM_MOUSEMOVE:
                 {
-                    Vector2 newPos = Vector2((float)GET_X_LPARAM(message.LParam), (float)GET_Y_LPARAM(message.LParam));
+                    POINT pt{ GET_X_LPARAM(message.LParam), GET_Y_LPARAM(message.LParam) };
+                    const HWND targetHwnd = (HWND)ctx.Viewport.Hwnd;
+                    if (message.Hwnd != nullptr && targetHwnd != nullptr && (HWND)message.Hwnd != targetHwnd)
+                        ::MapWindowPoints((HWND)message.Hwnd, targetHwnd, &pt, 1);
+                    Vector2 newPos((float)pt.x, (float)pt.y);
                     mouse.DeltaPos += (newPos - mouse.Pos);
                     mouse.Pos = newPos;
                     break;
@@ -2262,10 +2400,12 @@ namespace Aoi::Gui
                 case WM_LBUTTONDBLCLK:
                 case WM_LBUTTONDOWN:
                     mouse.LmbDown = true;
+                    mouse.LmbPressedThisFrame = true;
                     mouse.DownDuration = 0.f;
                     break;
                 case WM_LBUTTONUP:
                     mouse.LmbDown = false;
+                    mouse.LmbReleasedThisFrame = true;
                     mouse.DownDuration = -1.f;
                     break;
                 case WM_MOUSEWHEEL:
@@ -2285,33 +2425,43 @@ namespace Aoi::Gui
                     if (vk < 256)
                     {
                         if (isDown && !isAutoRepeat)
+                        {
                             ctx.KeysPressedThisFrame.PushBack((uint8)vk);
+                            ctx.KeysData[vk].PressedThisFrame = true;
+                        }
 
                         ctx.KeysData[vk].Down = isDown;
 
                         if (vk == VK_SHIFT)
                         {
-                            InternalInputScope scope;
-                            ctx.KeysData[VK_LSHIFT].Down = (GetKeyState(VK_LSHIFT) & 0x8000) != 0;
-                            ctx.KeysData[VK_RSHIFT].Down = (GetKeyState(VK_RSHIFT) & 0x8000) != 0;
+                            const UINT scanCode = static_cast<UINT>((lParam >> 16) & 0xFF);
+                            const UINT mapped = ::MapVirtualKeyW(scanCode, MAPVK_VSC_TO_VK_EX);
+                            if (mapped == VK_LSHIFT || mapped == VK_RSHIFT)
+                            {
+                                ctx.KeysData[mapped].Down = isDown;
+                                if (isDown && !isAutoRepeat)
+                                    ctx.KeysData[mapped].PressedThisFrame = true;
+                            }
                         }
                         else if (vk == VK_CONTROL)
                         {
-                            InternalInputScope scope;
-                            ctx.KeysData[VK_LCONTROL].Down = (GetKeyState(VK_LCONTROL) & 0x8000) != 0;
-                            ctx.KeysData[VK_RCONTROL].Down = (GetKeyState(VK_RCONTROL) & 0x8000) != 0;
+                            const uint8 sideVk = ((lParam & (1ULL << 24)) != 0) ? VK_RCONTROL : VK_LCONTROL;
+                            ctx.KeysData[sideVk].Down = isDown;
+                            if (isDown && !isAutoRepeat)
+                                ctx.KeysData[sideVk].PressedThisFrame = true;
                         }
                         else if (vk == VK_MENU)
                         {
-                            InternalInputScope scope;
-                            ctx.KeysData[VK_LMENU].Down = (GetKeyState(VK_LMENU) & 0x8000) != 0;
-                            ctx.KeysData[VK_RMENU].Down = (GetKeyState(VK_RMENU) & 0x8000) != 0;
+                            const uint8 sideVk = ((lParam & (1ULL << 24)) != 0) ? VK_RMENU : VK_LMENU;
+                            ctx.KeysData[sideVk].Down = isDown;
+                            if (isDown && !isAutoRepeat)
+                                ctx.KeysData[sideVk].PressedThisFrame = true;
                         }
                     }
                     break;
                 }
                 case WM_CHAR:
-                    if (vk >= 32)
+                    if (vk >= 32 && vk != 127)
                         ctx.CharsPressedThisFrame.PushBack((char16)vk);
                     break;
                 case WM_KILLFOCUS:
@@ -2320,9 +2470,14 @@ namespace Aoi::Gui
                     if (msg != WM_ACTIVATEAPP || message.WParam == FALSE)
                     {
                         mouse.LmbDown = false;
+                        mouse.LmbPressedThisFrame = false;
+                        mouse.LmbReleasedThisFrame = false;
                         mouse.DownDuration = -1.f;
                         for (uint32 vkIdx = 0; vkIdx < 256; ++vkIdx)
+                        {
                             ctx.KeysData[vkIdx].Down = false;
+                            ctx.KeysData[vkIdx].PressedThisFrame = false;
+                        }
                     }
                     break;
                 case WM_DISPLAYCHANGE:
@@ -2345,8 +2500,11 @@ namespace Aoi::Gui
         layer.ContainerStack.Clear();
         layer.SkipCounter = 0;
         layer.CurrentScrollId = 0;
+        layer.CurrentLayout.Type = LayoutType::Root;
+        layer.CurrentLayout.Spacing = 0.f;
         layer.CurrentLayout.Bounds = Rect();
         layer.CurrentLayout.CursorPos = Vector2();
+        layer.CurrentContainer = {};
         layer.CurrentContainer.Bounds = layer.CurrentClipRect = Rect{{}, g_Context->Viewport.Size};
         layer.CurrentRotation = Rotation{.Angle = 0.f, .Sin = 0.f, .Cos = 1.f};
     }
@@ -2420,7 +2578,10 @@ namespace Aoi::Gui
         {
             float& downDuration = ctx.KeysData[vk].DownDuration;
             ctx.KeysData[vk].DownDurationPrev = downDuration;
-            downDuration = ctx.KeysData[vk].Down ? (downDuration < 0.f ? 0.f : (downDuration + dt)) : -1.f;
+            const bool isActive = ctx.KeysData[vk].Down || ctx.KeysData[vk].PressedThisFrame;
+            downDuration = isActive
+                ? ((downDuration < 0.f || ctx.KeysData[vk].PressedThisFrame) ? 0.f : (downDuration + dt))
+                : -1.f;
         }
     }
 }

@@ -103,7 +103,10 @@ namespace Aoi::GameHooks
         ::Sleep(20);
 
         Aoi::Log(App::Logger(), L"Waiting for Unity...");
-        const DWORD waitResult = ::WaitForSingleObject(hEvent, (DWORD)timeoutMs);
+        const ULONGLONG elapsed = ::GetTickCount64() - start;
+        const ULONGLONG remaining = (elapsed < timeoutMs) ? (timeoutMs - elapsed) : 0;
+        const DWORD waitTimeout = static_cast<DWORD>(Aoi::Min(remaining, static_cast<ULONGLONG>(INFINITE - 1)));
+        const DWORD waitResult = ::WaitForSingleObject(hEvent, waitTimeout);
 
         ::AcquireSRWLockExclusive(&g_UnityLoadedLock);
         g_UnityLoadedEvent = nullptr;

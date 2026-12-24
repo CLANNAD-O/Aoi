@@ -16,9 +16,10 @@ namespace Aoi::App
         Aoi::char16                 g_ConfigPath[MAX_PATH] = L"aoi.ini";
         Aoi::char16                 g_LogPath[MAX_PATH] = L"aoi.log";
         Aoi::IniFile                g_Config{ L"aoi.ini" };
+        SRWLOCK                     g_ConfigLock = SRWLOCK_INIT;
         Aoi::LogFile                g_Logger{};
         Settings                    g_Settings{};
-        const WStringView*          g_Loc = g_LocDict[Lang_Eng];
+        std::atomic<const WStringView*> g_Loc{ g_LocDict[Lang_Eng] };
         std::atomic_flag            g_ExitSaved = ATOMIC_FLAG_INIT;
 
         template <typename Pred>
@@ -137,6 +138,7 @@ namespace Aoi::App
 
         void SetupConfig()
         {
+            ::AcquireSRWLockExclusive(&g_ConfigLock);
             g_Config.FileName = g_ConfigPath;
 
             Aoi::IniAddEntry(g_Config, "Settings", "UseConsole",       &g_Settings.UseConsole,       Aoi::IniFileWrite_Bool, Aoi::IniFileRead_Bool);
@@ -145,7 +147,8 @@ namespace Aoi::App
             Aoi::IniAddEntry(g_Config, "Settings", "DarkenBackground", &g_Settings.DarkenBackground, Aoi::IniFileWrite_Bool, Aoi::IniFileRead_Bool);
 
             Aoi::IniLoad(g_Config);
-            g_Loc = g_LocDict[g_Settings.Language];
+            g_Loc.store(g_LocDict[g_Settings.Language], std::memory_order_release);
+            ::ReleaseSRWLockExclusive(&g_ConfigLock);
         }
     }
 
@@ -171,34 +174,46 @@ namespace Aoi::App
 
     const WStringView* Loc()
     {
-        return g_Loc;
+        return g_Loc.load(std::memory_order_acquire);
     }
 
     void SetLanguage(Lang lang)
     {
+        ::AcquireSRWLockExclusive(&g_ConfigLock);
         g_Settings.Language = lang;
-        g_Loc = g_LocDict[lang];
+        g_Loc.store(g_LocDict[lang], std::memory_order_release);
+        ::ReleaseSRWLockExclusive(&g_ConfigLock);
     }
 
     void SetUseConsole(bool enabled)
     {
+        ::AcquireSRWLockExclusive(&g_ConfigLock);
         g_Settings.UseConsole = enabled;
+        Aoi::IniSave(g_Config);
+        ::ReleaseSRWLockExclusive(&g_ConfigLock);
+
         Aoi::SetLogConsoleEnabled(g_Logger, enabled);
         Aoi::Log(g_Logger, L"Debug console %ls", enabled ? L"enabled" : L"disabled");
-        Aoi::IniSave(g_Config);
     }
 
     void ReloadConfig()
     {
+        bool useConsole = false;
+        ::AcquireSRWLockExclusive(&g_ConfigLock);
         Aoi::IniLoad(g_Config);
-        g_Loc = g_LocDict[g_Settings.Language];
-        Aoi::SetLogConsoleEnabled(g_Logger, g_Settings.UseConsole);
+        g_Loc.store(g_LocDict[g_Settings.Language], std::memory_order_release);
+        useConsole = g_Settings.UseConsole;
+        ::ReleaseSRWLockExclusive(&g_ConfigLock);
+
+        Aoi::SetLogConsoleEnabled(g_Logger, useConsole);
         Aoi::Log(g_Logger, L"Reloaded config from %ls", g_ConfigPath);
     }
 
     void SaveConfig()
     {
+        ::AcquireSRWLockExclusive(&g_ConfigLock);
         Aoi::IniSave(g_Config);
+        ::ReleaseSRWLockExclusive(&g_ConfigLock);
     }
 
     void SaveAndCloseOnExit()
@@ -206,18 +221,20 @@ namespace Aoi::App
         if (!g_ExitSaved.test_and_set(std::memory_order_acq_rel))
         {
             Aoi::Log(g_Logger, L"Saving ini...");
+            ::AcquireSRWLockExclusive(&g_ConfigLock);
             Aoi::IniSave(g_Config);
+            ::ReleaseSRWLockExclusive(&g_ConfigLock);
             Aoi::CloseLogFile(g_Logger);
         }
     }
 
-    void Initialize(HMODULE module)
+    bool Initialize(HMODULE module)
     {
         if (IsKnownHelperProcess())
-            return;
+            return false;
 
         if (!WaitForUnityProcess(3000))
-            return;
+            return false;
 
         HMODULE pinnedModule = nullptr;
         ::GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
@@ -234,7 +251,7 @@ namespace Aoi::App
         {
             Aoi::LogError(g_Logger, L"Unity initialization failed; disabling Aoi");
             AbortInitialization();
-            return;
+            return true;
         }
 
         Aoi::Unity::Initialize(&g_Logger);
@@ -243,7 +260,7 @@ namespace Aoi::App
         {
             Aoi::LogError(g_Logger, L"Input hook installation failed; disabling Aoi");
             AbortInitialization();
-            return;
+            return true;
         }
 
         if (!WaitUntil(kTimeoutMs, L"Timed out waiting for DirectX (d3d11.dll / d3d12.dll); disabling Aoi",
@@ -252,21 +269,23 @@ namespace Aoi::App
             if (::GetModuleHandleW(L"vulkan-1.dll") != nullptr)
                 Aoi::LogError(g_Logger, L"Detected vulkan-1.dll; Aoi currently supports DirectX 11 / DirectX 12 only");
             AbortInitialization();
-            return;
+            return true;
         }
 
         if (!GraphicsHooks::Install())
         {
             Aoi::LogError(g_Logger, L"Graphics hook installation failed; disabling Aoi");
             AbortInitialization();
-            return;
+            return true;
         }
 
         if (!GameHooks::InstallGameHooks())
         {
             Aoi::LogError(g_Logger, L"Game hook installation failed; disabling Aoi");
             AbortInitialization();
-            return;
+            return true;
         }
+
+        return true;
     }
 }

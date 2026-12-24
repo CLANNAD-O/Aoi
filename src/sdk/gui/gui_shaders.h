@@ -128,8 +128,8 @@ float2 calcTriangle(VS_INPUT input, uint vertId)
     float2 outDir = safeNormalize(dir1 + dir2, dir1);
 
     float cosA = clamp(dot(dir1, dir2), -1.0, 1.0);
-    float sinA = sqrt(max(0.0, 1.0 - cosA * cosA));
-    float expandDist = padding / max(0.1, sinA);
+    float sinHalfA = sqrt(max(0.0, (1.0 - cosA) * 0.5));
+    float expandDist = padding / max(0.1, sinHalfA);
 
     return current + outDir * expandDist;
 }
@@ -279,12 +279,11 @@ float4 shaderEllipse(PS_INPUT input)
     float s_mask = smoothstep(aa, -aa, s_d) * step(0.0001f, th);
 
     float f_mask = smoothstep(aa, -aa, d);
-    f_mask = saturate(f_mask - s_mask);
 
     float4 fill = float4(input.color1.rgb * input.color1.a * f_mask, input.color1.a * f_mask);
     float4 stroke = float4(input.color2.rgb * input.color2.a * s_mask, input.color2.a * s_mask);
 
-    return stroke + fill;
+    return stroke + fill * (1.0 - stroke.a);
 }
 
 float sdRect(float2 p, float2 a, float2 b, float4 r)
@@ -319,12 +318,11 @@ float4 shaderRect(PS_INPUT input)
     float s_mask = smoothstep(aa, -aa, s_d) * step(0.0001, th);
 
     float f_mask = smoothstep(aa, -aa, d);
-    f_mask = saturate(f_mask - s_mask);
 
     float4 fill = float4(input.color1.rgb * input.color1.a * f_mask, input.color1.a * f_mask);
     float4 stroke = float4(input.color2.rgb * input.color2.a * s_mask, input.color2.a * s_mask);
 
-    return stroke + fill;
+    return stroke + fill * (1.0 - stroke.a);
 }
 
 float sdTriangle(float2 p, float2 a, float2 b, float2 c)
@@ -359,12 +357,11 @@ float4 shaderTriangle(PS_INPUT input)
     float s_mask = smoothstep(aa, -aa, s_d) * step(0.0001f, th);
 
     float f_mask = smoothstep(aa, -aa, d);
-    f_mask = saturate(f_mask - s_mask);
 
     float4 fill = float4(input.color1.rgb * input.color1.a * f_mask, input.color1.a * f_mask);
     float4 stroke = float4(input.color2.rgb * input.color2.a * s_mask, input.color2.a * s_mask);
 
-    return stroke + fill;
+    return stroke + fill * (1.0 - stroke.a);
 }
 
 float sdSegment(float2 p, float2 a, float2 b)

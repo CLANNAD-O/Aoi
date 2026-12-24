@@ -33,7 +33,6 @@ namespace Aoi::GraphicsHooks
 
         Backend                             g_Backend = Backend::None;
         IDXGISwapChain*                     g_SwapChain = nullptr;
-        Aoi::Handle                         g_UvmThread = 0;
 
         // DirectX 11 state
         ID3D11Device*                       g_D3D11Device = nullptr;
@@ -44,9 +43,43 @@ namespace Aoi::GraphicsHooks
         std::atomic<ID3D12Device*>          g_D3D12Device{ nullptr };
         std::atomic<ID3D12CommandQueue*>    g_D3D12CommandQueue{ nullptr };
         std::atomic<bool>                   g_ExecuteHookInstalled{ false };
+        std::atomic<bool>                   g_ExecuteHookAttempted{ false };
 
         thread_local bool                   t_InPresent = false;
         thread_local bool                   t_InResize = false;
+
+        INIT_ONCE                           g_RenderLockOnce = INIT_ONCE_STATIC_INIT;
+        CRITICAL_SECTION                    g_RenderLock{};
+
+        BOOL CALLBACK InitRenderLockOnce(PINIT_ONCE, PVOID, PVOID*)
+        {
+            ::InitializeCriticalSection(&g_RenderLock);
+            return TRUE;
+        }
+
+        CRITICAL_SECTION& GetRenderLock()
+        {
+            ::InitOnceExecuteOnce(&g_RenderLockOnce, InitRenderLockOnce, nullptr, nullptr);
+            return g_RenderLock;
+        }
+
+        struct ScopedRenderLock
+        {
+            CRITICAL_SECTION& Cs;
+            ScopedRenderLock() : Cs(GetRenderLock()) { ::EnterCriticalSection(&Cs); }
+            ~ScopedRenderLock() { ::LeaveCriticalSection(&Cs); }
+            ScopedRenderLock(const ScopedRenderLock&) = delete;
+            ScopedRenderLock& operator=(const ScopedRenderLock&) = delete;
+        };
+
+        struct ScopedFlag
+        {
+            bool& Flag;
+            explicit ScopedFlag(bool& flag) : Flag(flag) { Flag = true; }
+            ~ScopedFlag() { Flag = false; }
+            ScopedFlag(const ScopedFlag&) = delete;
+            ScopedFlag& operator=(const ScopedFlag&) = delete;
+        };
 
         struct DummyWindow
         {
@@ -91,17 +124,61 @@ namespace Aoi::GraphicsHooks
             }
         };
 
+        bool SameComIdentity(IUnknown* a, IUnknown* b)
+        {
+            if (a == b)
+                return true;
+            if (a == nullptr || b == nullptr)
+                return false;
+
+            IUnknown* unkA = nullptr;
+            IUnknown* unkB = nullptr;
+            const bool okA = SUCCEEDED(a->QueryInterface(IID_PPV_ARGS(&unkA))) && unkA != nullptr;
+            const bool okB = SUCCEEDED(b->QueryInterface(IID_PPV_ARGS(&unkB))) && unkB != nullptr;
+            const bool same = okA && okB && (unkA == unkB);
+            if (unkA != nullptr) unkA->Release();
+            if (unkB != nullptr) unkB->Release();
+            return same;
+        }
+
+        bool IsValidOutputWindow(HWND hwnd)
+        {
+            if (hwnd == nullptr || !::IsWindow(hwnd))
+                return false;
+
+            RECT rc{};
+            if (!::GetClientRect(hwnd, &rc))
+                return false;
+            return (rc.right - rc.left) > 0 && (rc.bottom - rc.top) > 0;
+        }
+
+        void EnsureCurrentThreadAttachedToUnity()
+        {
+            struct ThreadAttachGuard
+            {
+                Aoi::Handle Thread = 0;
+                ThreadAttachGuard() : Thread(Aoi::Unity::AttachThread()) {}
+                ~ThreadAttachGuard()
+                {
+                    if (Thread != 0)
+                        Aoi::Unity::DetachThread(Thread);
+                }
+            };
+            static thread_local ThreadAttachGuard t_AttachGuard;
+            (void)t_AttachGuard;
+        }
+
         void CreateD3D11RenderTarget(IDXGISwapChain* swapChain)
         {
             ID3D11Texture2D* backBuffer = nullptr;
             HRESULT result = swapChain->GetBuffer(0, IID_PPV_ARGS(&backBuffer));
-            if (FAILED(result))
+            if (FAILED(result) || backBuffer == nullptr)
             {
                 Aoi::LogError(App::Logger(), L"IDXGISwapChain::GetBuffer failed: %08X", result);
                 return;
             }
 
-            if (backBuffer != nullptr && g_D3D11Device != nullptr)
+            if (g_D3D11Device != nullptr)
             {
                 result = g_D3D11Device->CreateRenderTargetView(backBuffer, nullptr, &g_D3D11RenderTarget);
                 if (FAILED(result))
@@ -109,8 +186,8 @@ namespace Aoi::GraphicsHooks
                     g_D3D11RenderTarget = nullptr;
                     Aoi::LogError(App::Logger(), L"ID3D11Device::CreateRenderTargetView failed: %08X", result);
                 }
-                backBuffer->Release();
             }
+            backBuffer->Release();
         }
 
         void WINAPI Hooked_ExecuteCommandLists(ID3D12CommandQueue* queue, UINT numCommandLists, ID3D12CommandList* const* ppCommandLists)
@@ -125,7 +202,7 @@ namespace Aoi::GraphicsHooks
                         ID3D12Device* queueDevice = nullptr;
                         if (SUCCEEDED(queue->GetDevice(IID_PPV_ARGS(&queueDevice))) && queueDevice != nullptr)
                         {
-                            if (queueDevice == expectedDevice)
+                            if (SameComIdentity(queueDevice, expectedDevice))
                             {
                                 ID3D12CommandQueue* expectedNull = nullptr;
                                 if (g_D3D12CommandQueue.compare_exchange_strong(expectedNull, queue, std::memory_order_acq_rel))
@@ -145,6 +222,8 @@ namespace Aoi::GraphicsHooks
         {
             if (g_ExecuteHookInstalled.load(std::memory_order_acquire))
                 return true;
+            if (g_ExecuteHookAttempted.exchange(true, std::memory_order_acq_rel))
+                return false;
 
             if (device == nullptr)
                 return false;
@@ -168,17 +247,29 @@ namespace Aoi::GraphicsHooks
             return ok;
         }
 
+        void ReleaseCapturedDx12Refs()
+        {
+            if (ID3D12CommandQueue* capturedQueue = g_D3D12CommandQueue.exchange(nullptr, std::memory_order_acq_rel))
+                capturedQueue->Release();
+            if (ID3D12Device* capturedDevice = g_D3D12Device.exchange(nullptr, std::memory_order_acq_rel))
+                capturedDevice->Release();
+        }
+
         void FinishCommonOverlayInit(HWND outputWindow)
         {
             InputHooks::SetGameWindow(outputWindow);
             Aoi::Gui::SetLogFile(&App::Logger());
             Menu::Prepare();
             InputHooks::RequestToggleMenu();
-            g_UvmThread = Aoi::Unity::AttachThread();
+            EnsureCurrentThreadAttachedToUnity();
         }
 
         bool TryInitializeBackend(IDXGISwapChain* swapChain)
         {
+            DXGI_SWAP_CHAIN_DESC sd{};
+            if (FAILED(swapChain->GetDesc(&sd)) || !IsValidOutputWindow(sd.OutputWindow))
+                return false;
+
             // Probe DirectX 12 first (DX12 games may also have d3d11.dll loaded by overlays/media).
             ID3D12Device* d3d12Device = nullptr;
             if (SUCCEEDED(swapChain->GetDevice(IID_PPV_ARGS(&d3d12Device))) && d3d12Device != nullptr)
@@ -205,15 +296,6 @@ namespace Aoi::GraphicsHooks
                     return false;
                 }
 
-                DXGI_SWAP_CHAIN_DESC sd{};
-                if (FAILED(swapChain->GetDesc(&sd)))
-                {
-                    Aoi::LogError(App::Logger(), L"IDXGISwapChain::GetDesc failed on DX12 swapchain");
-                    swapChain3->Release();
-                    d3d12Device->Release();
-                    return false;
-                }
-
                 g_SwapChain = swapChain;
                 g_Backend = Backend::Dx12;
 
@@ -221,6 +303,7 @@ namespace Aoi::GraphicsHooks
                 FinishCommonOverlayInit(sd.OutputWindow);
                 if (g_ExecuteHookInstalled.exchange(false, std::memory_order_acq_rel))
                     Hooks::Disable(g_ExecuteCommandListsHook);
+                ReleaseCapturedDx12Refs();
                 Aoi::Log(App::Logger(), L"Initialized DirectX 12 overlay backend");
 
                 swapChain3->Release();
@@ -241,18 +324,9 @@ namespace Aoi::GraphicsHooks
                     return false;
                 }
 
-                DXGI_SWAP_CHAIN_DESC sd{};
-                HRESULT result = swapChain->GetDesc(&sd);
-                if (FAILED(result))
-                {
-                    context->Release();
-                    d3d11Device->Release();
-                    Aoi::LogError(App::Logger(), L"IDXGISwapChain::GetDesc failed: %08X", result);
-                    return false;
-                }
-
                 if (g_ExecuteHookInstalled.exchange(false, std::memory_order_acq_rel))
                     Hooks::Disable(g_ExecuteCommandListsHook);
+                ReleaseCapturedDx12Refs();
 
                 g_SwapChain = swapChain;
                 g_D3D11Device = d3d11Device;
@@ -280,40 +354,62 @@ namespace Aoi::GraphicsHooks
                 return;
             }
 
+            EnsureCurrentThreadAttachedToUnity();
+
             if (g_Backend == Backend::Dx11)
             {
                 if (g_D3D11RenderTarget == nullptr)
                     CreateD3D11RenderTarget(swapChain);
+                if (g_D3D11RenderTarget == nullptr)
+                    return;
 
-                ID3D11RenderTargetView* gameRTV = nullptr;
-                ID3D11DepthStencilView* backupDSV = nullptr;
-                bool renderTargetsBackedUp = false;
+                struct D3D11RtvRestoreGuard
+                {
+                    ID3D11DeviceContext*    Ctx = nullptr;
+                    ID3D11RenderTargetView* Rtvs[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT]{};
+                    ID3D11DepthStencilView* Dsv = nullptr;
+
+                    explicit D3D11RtvRestoreGuard(ID3D11DeviceContext* ctx) : Ctx(ctx)
+                    {
+                        Ctx->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, Rtvs, &Dsv);
+                    }
+
+                    ~D3D11RtvRestoreGuard()
+                    {
+                        Ctx->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, Rtvs, Dsv);
+                        for (ID3D11RenderTargetView* rtv : Rtvs)
+                        {
+                            if (rtv != nullptr)
+                                rtv->Release();
+                        }
+                        if (Dsv != nullptr)
+                            Dsv->Release();
+                    }
+                };
+
+                D3D11RtvRestoreGuard rtvGuard(g_D3D11Context);
+                g_D3D11Context->OMSetRenderTargets(1, &g_D3D11RenderTarget, nullptr);
+
                 Aoi::Guarded(App::Logger(), __LINE__, [&]
                 {
-                    g_D3D11Context->OMGetRenderTargets(1, &gameRTV, &backupDSV);
-                    renderTargetsBackedUp = true;
-                    if (g_D3D11RenderTarget != nullptr)
-                        g_D3D11Context->OMSetRenderTargets(1, &g_D3D11RenderTarget, nullptr);
-
-                    Aoi::Gui::BeginFrame();
-                    Overlay::Render();
-                    Aoi::Gui::EndFrame();
+                    Aoi::Gui::FrameScope frame;
+                    if (frame)
+                    {
+                        Overlay::Render();
+                        Aoi::Gui::EndFrame();
+                    }
                 });
-
-                if (renderTargetsBackedUp)
-                    g_D3D11Context->OMSetRenderTargets(1, &gameRTV, backupDSV);
-                if (gameRTV != nullptr)
-                    gameRTV->Release();
-                if (backupDSV != nullptr)
-                    backupDSV->Release();
             }
             else if (g_Backend == Backend::Dx12)
             {
                 Aoi::Guarded(App::Logger(), __LINE__, [&]
                 {
-                    Aoi::Gui::BeginFrame();
-                    Overlay::Render();
-                    Aoi::Gui::EndFrame();
+                    Aoi::Gui::FrameScope frame;
+                    if (frame)
+                    {
+                        Overlay::Render();
+                        Aoi::Gui::EndFrame();
+                    }
                 });
             }
         }
@@ -322,9 +418,9 @@ namespace Aoi::GraphicsHooks
         {
             if (!t_InPresent && (flags & DXGI_PRESENT_TEST) == 0)
             {
-                t_InPresent = true;
+                ScopedFlag inPresent(t_InPresent);
+                ScopedRenderLock lock;
                 RenderOverlayForPresent(swapChain);
-                t_InPresent = false;
             }
 
             return g_PresentHook.unsafe_stdcall<HRESULT, IDXGISwapChain*, UINT, UINT>(swapChain, syncInterval, flags);
@@ -334,9 +430,9 @@ namespace Aoi::GraphicsHooks
         {
             if (!t_InPresent && (presentFlags & DXGI_PRESENT_TEST) == 0)
             {
-                t_InPresent = true;
+                ScopedFlag inPresent(t_InPresent);
+                ScopedRenderLock lock;
                 RenderOverlayForPresent(swapChain);
-                t_InPresent = false;
             }
 
             return g_Present1Hook.unsafe_stdcall<HRESULT, IDXGISwapChain1*, UINT, UINT, const DXGI_PRESENT_PARAMETERS*>(
@@ -359,36 +455,35 @@ namespace Aoi::GraphicsHooks
             }
         }
 
-        void OnAfterSwapChainResize(IDXGISwapChain* swapChain, HRESULT hr)
+        void OnAfterSwapChainResize(IDXGISwapChain* swapChain, HRESULT hr, ID3D12CommandQueue* newQueue = nullptr)
         {
-            if (FAILED(hr) || (g_SwapChain != nullptr && swapChain != g_SwapChain))
+            if (g_SwapChain != nullptr && swapChain != g_SwapChain)
                 return;
 
-            if (g_Backend == Backend::Dx12)
-                Aoi::Gui::OnAfterResizeDX12();
-            if (Aoi::Gui::Initialized())
+            const bool deviceLost = (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET);
+            if (g_Backend == Backend::Dx12 && !deviceLost)
+                Aoi::Gui::OnAfterResizeDX12(newQueue);
+            if (SUCCEEDED(hr) && Aoi::Gui::Initialized())
                 Aoi::Gui::RefreshViewportScale();
         }
 
         HRESULT WINAPI Hooked_ResizeBuffers(IDXGISwapChain* swapChain, UINT bufferCount, UINT width, UINT height, DXGI_FORMAT newFormat, UINT swapChainFlags)
         {
-            const bool outer = !t_InResize;
-            if (outer)
+            if (!t_InResize)
             {
-                t_InResize = true;
+                ScopedFlag inResize(t_InResize);
+                ScopedRenderLock lock;
                 OnBeforeSwapChainResize(swapChain);
-            }
 
-            HRESULT hr = g_ResizeBuffersHook.unsafe_stdcall<HRESULT, IDXGISwapChain*, UINT, UINT, UINT, DXGI_FORMAT, UINT>(
-                swapChain, bufferCount, width, height, newFormat, swapChainFlags);
+                HRESULT hr = g_ResizeBuffersHook.unsafe_stdcall<HRESULT, IDXGISwapChain*, UINT, UINT, UINT, DXGI_FORMAT, UINT>(
+                    swapChain, bufferCount, width, height, newFormat, swapChainFlags);
 
-            if (outer)
-            {
                 OnAfterSwapChainResize(swapChain, hr);
-                t_InResize = false;
+                return hr;
             }
 
-            return hr;
+            return g_ResizeBuffersHook.unsafe_stdcall<HRESULT, IDXGISwapChain*, UINT, UINT, UINT, DXGI_FORMAT, UINT>(
+                swapChain, bufferCount, width, height, newFormat, swapChainFlags);
         }
 
         HRESULT WINAPI Hooked_ResizeBuffers1(
@@ -401,24 +496,29 @@ namespace Aoi::GraphicsHooks
             const UINT* pCreationNodeMask,
             IUnknown* const* ppPresentQueue)
         {
-            const bool outer = !t_InResize;
-            if (outer)
+            if (!t_InResize)
             {
-                t_InResize = true;
+                ScopedFlag inResize(t_InResize);
+                ScopedRenderLock lock;
                 OnBeforeSwapChainResize(swapChain);
+
+                HRESULT hr = g_ResizeBuffers1Hook.unsafe_stdcall<
+                    HRESULT, IDXGISwapChain3*, UINT, UINT, UINT, DXGI_FORMAT, UINT, const UINT*, IUnknown* const*>(
+                    swapChain, bufferCount, width, height, format, swapChainFlags, pCreationNodeMask, ppPresentQueue);
+
+                ID3D12CommandQueue* newQueue = nullptr;
+                if (SUCCEEDED(hr) && ppPresentQueue != nullptr && bufferCount > 0 && ppPresentQueue[0] != nullptr)
+                    (void)ppPresentQueue[0]->QueryInterface(IID_PPV_ARGS(&newQueue));
+
+                OnAfterSwapChainResize(swapChain, hr, newQueue);
+                if (newQueue != nullptr)
+                    newQueue->Release();
+                return hr;
             }
 
-            HRESULT hr = g_ResizeBuffers1Hook.unsafe_stdcall<
+            return g_ResizeBuffers1Hook.unsafe_stdcall<
                 HRESULT, IDXGISwapChain3*, UINT, UINT, UINT, DXGI_FORMAT, UINT, const UINT*, IUnknown* const*>(
                 swapChain, bufferCount, width, height, format, swapChainFlags, pCreationNodeMask, ppPresentQueue);
-
-            if (outer)
-            {
-                OnAfterSwapChainResize(swapChain, hr);
-                t_InResize = false;
-            }
-
-            return hr;
         }
 
         bool InstallSwapChainHooks(IDXGISwapChain* swapChain)
@@ -430,11 +530,16 @@ namespace Aoi::GraphicsHooks
                 return false;
             }
 
-            bool ok =
-                Hooks::Install(vtable[8],  Hooked_Present,       g_PresentHook,       "IDXGISwapChain::Present") &&
-                Hooks::Install(vtable[13], Hooked_ResizeBuffers, g_ResizeBuffersHook, "IDXGISwapChain::ResizeBuffers");
+            if (!Hooks::Install(vtable[8], Hooked_Present, g_PresentHook, "IDXGISwapChain::Present"))
+                return false;
 
-            if (ok)
+            if (!Hooks::Install(vtable[13], Hooked_ResizeBuffers, g_ResizeBuffersHook, "IDXGISwapChain::ResizeBuffers"))
+            {
+                Hooks::Disable(g_PresentHook);
+                g_PresentHook = {};
+                return false;
+            }
+
             {
                 IDXGISwapChain1* sc1 = nullptr;
                 if (SUCCEEDED(swapChain->QueryInterface(IID_PPV_ARGS(&sc1))) && sc1 != nullptr)
@@ -455,7 +560,7 @@ namespace Aoi::GraphicsHooks
                 }
             }
 
-            return ok;
+            return true;
         }
 
         bool TryInstallViaDummyDx12(HWND hWnd)
@@ -528,6 +633,12 @@ namespace Aoi::GraphicsHooks
 
                 ok = InstallSwapChainHooks(swapChain);
                 swapChain->Release();
+
+                if (!ok && g_ExecuteHookInstalled.exchange(false, std::memory_order_acq_rel))
+                {
+                    Hooks::Disable(g_ExecuteCommandListsHook);
+                    g_ExecuteCommandListsHook = {};
+                }
             }
 
             queue->Release();

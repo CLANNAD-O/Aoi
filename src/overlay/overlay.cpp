@@ -34,6 +34,8 @@ namespace Aoi::Overlay
             InputHooks::RequestToggleMenu();
 
         const bool menuVisible = InputHooks::IsMenuVisible();
+        if (!menuVisible && g_KeyListenerId != 0)
+            g_KeyListenerId = 0;
 
         if (menuVisible && settings.DarkenBackground)
         {

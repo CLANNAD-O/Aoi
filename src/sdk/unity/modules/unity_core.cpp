@@ -517,7 +517,7 @@ namespace Unity
     void GameObject::SetActive(bool value)
     {
         THROW_IF_NULL();
-        static auto s_Method = GameObject::typeof().GetMethod("set_active", nullptr, true).Wrap();
+        static auto s_Method = GameObject::typeof().GetMethod("SetActive", "System.Void(System.Boolean)", true).Wrap();
         return s_Method.Call<void>(*this, value);
     }
 

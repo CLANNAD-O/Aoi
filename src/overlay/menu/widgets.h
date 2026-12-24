@@ -12,22 +12,22 @@ namespace Aoi::Menu
 
     struct ToggleExParams
     {
-        bool Disabled;
-        size_t SettingsId;
+        bool Disabled = false;
+        size_t SettingsId = 0;
     };
 
     struct SelectableParams 
     { 
-        bool AutoLayout;
-        bool Disabled;
-        float MinW;
+        bool AutoLayout = false;
+        bool Disabled = false;
+        float MinW = 0.f;
         float R = 0.f;
     };
 
     struct AutoLayoutButtonParams
     {
-        bool Disabled;
-        Aoi::Gui::TextureHandle Icon;
+        bool Disabled = false;
+        Aoi::Gui::TextureHandle Icon = Aoi::kSizeMax;
     };
 
     void Label(Aoi::Gui::FontHandle hFont, Aoi::WStringView text, float fontH, Aoi::Gui::Color col);
@@ -75,9 +75,9 @@ namespace Aoi::Menu
     template <typename T>
     bool Slider(size_t id, T* val, T min, T max, T(*func)(T min, T max, float mousePosNorm), float w)
     {
-        T tmp{};
-        if (!val) val = &tmp;
-        else tmp = *val;
+        T dummy{};
+        if (!val) val = &dummy;
+        const T oldVal = *val;
 
         float r = 6_px;
         const float trackH = 8_px;
@@ -105,16 +105,18 @@ namespace Aoi::Menu
         if (Aoi::Gui::IsItemActive(id))
         {
             state.Elapse(deltaTime, 0.2f);
-            float mousePos = Aoi::Gui::GetMousePos().X;
-            float mousePosNorm = (mousePos - minMousePos) / (maxMousePos - minMousePos);
-
-            *val = func(min, max, mousePosNorm);
+            if (maxMousePos > minMousePos)
+            {
+                float mousePos = Aoi::Gui::GetMousePos().X;
+                float mousePosNorm = Aoi::Clamp((mousePos - minMousePos) / (maxMousePos - minMousePos), 0.f, 1.f);
+                *val = func(min, max, mousePosNorm);
+            }
         }
         else
             state.Elapse(-deltaTime, 0.2f);
 
-        float t = (float)(*val - min) / (float)(max - min);
-        float thumbPosX = Aoi::Lerp(minMousePos, maxMousePos, t);
+        float t = (max != min) ? Aoi::Clamp((float)(*val - min) / (float)(max - min), 0.f, 1.f) : 0.f;
+        float thumbPosX = (maxMousePos > minMousePos) ? Aoi::Lerp(minMousePos, maxMousePos, t) : bounds.GetCenter().X;
 
         Aoi::Vector2 trackMin = bounds.Min; trackMin.Y += r - trackH / 2.f;
         Aoi::Vector2 trackMax = bounds.Max; trackMax.Y -= r - trackH / 2.f;
@@ -126,7 +128,7 @@ namespace Aoi::Menu
         Aoi::Gui::DrawRect(trackMin, trackMax, {.FillColor = 0x2B69FFFF, .Rounding = 8_px});
         Aoi::Gui::DrawCircle(Aoi::Vector2(thumbPosX, bounds.GetCenter().Y), r, {.FillColor = Aoi::Gui::Color::White});
 
-        return *val != tmp;
+        return *val != oldVal;
     }
 
     template <typename T>
