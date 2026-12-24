@@ -619,8 +619,10 @@ UvmImage* uvm_class_get_image(UvmClass* klass)
     }
     else
     {
-        static UvmImage*(*s_ApiProc)(UvmClass*) = (decltype(s_ApiProc))GetUvmProc("il2cpp_class_get_image");
-        return s_ApiProc(klass);
+        // Optional export on older IL2CPP versions; fall back to reflection when unavailable.
+        static UvmImage*(*s_ApiProc)(UvmClass*) = (decltype(s_ApiProc))::GetProcAddress(
+            (HMODULE)Aoi::Unity::GetUvmHandle(), "il2cpp_class_get_image");
+        return s_ApiProc != nullptr ? s_ApiProc(klass) : nullptr;
     }
 }
 

@@ -145,14 +145,20 @@ namespace System
         if (assemblyString == nullptr || assemblyString[0] == '\0')
             return null;
 
+        struct CacheEntry
+        {
+            char Name[128];
+            UvmReflectionAssembly* Assembly;
+        };
+
         static SRWLOCK s_Lock = SRWLOCK_INIT;
-        static Aoi::HashMap<size_t, UvmReflectionAssembly*> s_Cache;
+        static Aoi::HashMap<size_t, CacheEntry> s_Cache;
 
         const size_t keyHash = Aoi::Hash(assemblyString);
         ::AcquireSRWLockShared(&s_Lock);
-        if (UvmReflectionAssembly** existing = s_Cache.Get(keyHash); existing != nullptr && *existing != nullptr)
+        if (CacheEntry* existing = s_Cache.Get(keyHash); existing != nullptr && existing->Assembly != nullptr && strcmp(existing->Name, assemblyString) == 0)
         {
-            Assembly res = std::bit_cast<Assembly>(*existing);
+            Assembly res = std::bit_cast<Assembly>(existing->Assembly);
             ::ReleaseSRWLockShared(&s_Lock);
             return res;
         }
@@ -196,9 +202,17 @@ namespace System
 
         if (loaded != nullptr)
         {
-            ::AcquireSRWLockExclusive(&s_Lock);
-            s_Cache.Insert(keyHash, loaded);
-            ::ReleaseSRWLockExclusive(&s_Lock);
+            const size_t nameLen = strlen(assemblyString);
+            CacheEntry entry{};
+            if (nameLen < sizeof(entry.Name))
+            {
+                memcpy(entry.Name, assemblyString, nameLen + 1);
+                entry.Assembly = loaded;
+
+                ::AcquireSRWLockExclusive(&s_Lock);
+                s_Cache.Insert(keyHash, entry);
+                ::ReleaseSRWLockExclusive(&s_Lock);
+            }
         }
 
         return std::bit_cast<Assembly>(loaded);

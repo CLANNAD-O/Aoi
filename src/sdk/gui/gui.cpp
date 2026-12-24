@@ -101,7 +101,12 @@ namespace Aoi::Gui
 
     void BeginFrame()
     {
-        AOI_ASSERT(g_Context != nullptr && "Context not set");
+        ::AcquireSRWLockShared(&g_ContextLock);
+        if (g_Context == nullptr)
+        {
+            ::ReleaseSRWLockShared(&g_ContextLock);
+            return;
+        }
 
         {
             Timer& timer = g_Context->Timer;
@@ -198,10 +203,19 @@ namespace Aoi::Gui
             G.ViewportSize = g_Context->Viewport.Size;
             G.ScaleFactor = g_Context->Viewport.ScaleFactor;
         }
+
+        ::ReleaseSRWLockShared(&g_ContextLock);
     }
 
     void EndFrame()
     {
+        ::AcquireSRWLockShared(&g_ContextLock);
+        if (g_Context == nullptr)
+        {
+            ::ReleaseSRWLockShared(&g_ContextLock);
+            return;
+        }
+
         for (Layer* layer : g_Context->Layers)
         {
             AOI_ASSERT(layer->ContainerStack.Empty() && "Begin / End container mismatch!");
@@ -222,6 +236,7 @@ namespace Aoi::Gui
 
         std::sort(g_Context->Layers.begin(), g_Context->Layers.end(), [](Layer* l1, Layer* l2) { return l1->ZOrder < l2->ZOrder; });
         g_Context->Backend->Render();
+        ::ReleaseSRWLockShared(&g_ContextLock);
     }
 
     void Shutdown()

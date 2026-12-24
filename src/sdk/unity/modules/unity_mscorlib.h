@@ -1105,7 +1105,9 @@ namespace System
         if (values == nullptr)
             ThrowHelper::ThrowNullRefException();
 
-        static auto s_Method = typeof().GetMethod("Join", "System.String(System.String,System.Collections.Generic.IEnumerable`1", true)
+        // Include <T> so this matches only the generic Join<T>(string, IEnumerable<T>) overload,
+        // not the non-generic Join(string, IEnumerable<string>).
+        static auto s_Method = typeof().GetMethod("Join", "System.String(System.String,System.Collections.Generic.IEnumerable`1<T>)", true)
             .MakeGenericMethod({T::typeof()}).Wrap();
 
         return s_Method.Call<String, String, void*>(separator, *(void**)values);
