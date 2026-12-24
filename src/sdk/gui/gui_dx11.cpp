@@ -77,6 +77,9 @@ namespace Aoi::Gui
     {
         AOI_ASSERT(m_Device != nullptr && "API not initialized");
 
+        if (m_Context.Viewport.Size.X <= 0.f || m_Context.Viewport.Size.Y <= 0.f)
+            return;
+
         size_t totalItems = 0;
         for (Layer* layer : m_Context.Layers)
             totalItems += layer->RenderItems.Size();
@@ -209,14 +212,32 @@ namespace Aoi::Gui
         };
 
         ID3D11Texture2D* texture = nullptr;
-        D3D11_SUBRESOURCE_DATA subResource = 
+        const uint32 rowPitch = GetBytesPerChannel(format) * GetChannelCount(format) * width;
+        const uint32 slicePitch = rowPitch * height;
+
+        HRESULT hr = E_FAIL;
+        if (pixels != nullptr)
         {
-            .pSysMem = pixels,
-            .SysMemPitch = GetBytesPerChannel(format) * GetChannelCount(format) * (uint32)width,
-            .SysMemSlicePitch = 0
-        };
-        m_Device->CreateTexture2D(&desc, pixels == nullptr ? nullptr : &subResource, &texture);
-        AOI_ASSERT(texture != nullptr);
+            Vector<D3D11_SUBRESOURCE_DATA> subResources;
+            subResources.Resize(depth);
+            for (uint32 slice = 0; slice < depth; ++slice)
+            {
+                subResources[slice] = D3D11_SUBRESOURCE_DATA
+                {
+                    .pSysMem = pixels + static_cast<size_t>(slice) * slicePitch,
+                    .SysMemPitch = rowPitch,
+                    .SysMemSlicePitch = slicePitch
+                };
+            }
+            hr = m_Device->CreateTexture2D(&desc, subResources.Data(), &texture);
+        }
+        else
+        {
+            hr = m_Device->CreateTexture2D(&desc, nullptr, &texture);
+        }
+
+        if (FAILED(hr) || texture == nullptr)
+            return Texture2D{};
 
         D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {.Format = desc.Format};
         if (depth > 1)
@@ -231,7 +252,12 @@ namespace Aoi::Gui
         }
 
         ID3D11ShaderResourceView* srv = nullptr;
-        m_Device->CreateShaderResourceView(texture, &srvDesc, &srv);
+        hr = m_Device->CreateShaderResourceView(texture, &srvDesc, &srv);
+        if (FAILED(hr) || srv == nullptr)
+        {
+            texture->Release();
+            return Texture2D{};
+        }
 
         return Texture2D 
         {
@@ -427,10 +453,10 @@ namespace Aoi::Gui
             AOI_PANIC(res == S_OK, g_Context->Logger, L"Unable to map const buffer: %08X", res);
 
             VERTEX_CONSTANT_BUFFER_DX11* constantBuffer = (VERTEX_CONSTANT_BUFFER_DX11*)mappedResource.pData;
-            float L = 0;
-            float R = viewportSize.X;
-            float T = 0;
-            float B = viewportSize.Y;
+            float L = 0.0f;
+            float R = viewportSize.X > 0.0f ? viewportSize.X : 1.0f;
+            float T = 0.0f;
+            float B = viewportSize.Y > 0.0f ? viewportSize.Y : 1.0f;
             float mvp[4][4] =
             {
                 {2.0f / (R - L),    0.0f,               0.0f,   0.0f },
@@ -505,14 +531,21 @@ namespace Aoi::Gui
         size_t offset = 0;
         for (Layer* layer : layers)
         {
-            memcpy((uint8*)resource.pData + offset, layer->RenderItems.Data(), layer->RenderItems.Size() * sizeof(RenderItem));
-            offset += layer->RenderItems.Size() * sizeof(RenderItem);
+            const size_t bytes = layer->RenderItems.Size() * sizeof(RenderItem);
+            if (bytes > 0)
+            {
+                memcpy((uint8*)resource.pData + offset, layer->RenderItems.Data(), bytes);
+                offset += bytes;
+            }
         }
         m_DeviceContext->Unmap(m_InstanceBuffer, 0);
     }
 
     void DirectX11Backend::RenderLayers(Vector<Layer*>& layers)
     {
+        const LONG maxW = Max(0L, static_cast<LONG>(m_Context.Viewport.Size.X));
+        const LONG maxH = Max(0L, static_cast<LONG>(m_Context.Viewport.Size.Y));
+
         size_t instanceOffset = 0;
         for (Layer* layer : layers)
         {
@@ -521,13 +554,11 @@ namespace Aoi::Gui
                 if (batch.ActionMask & RenderBatchAction_SetClipRect)
                 {
                     Rect clipRect = batch.ClipRect.Value();
-                    RECT rect
-                    {
-                        .left =   (LONG)clipRect.Min.X,
-                        .top =    (LONG)clipRect.Min.Y,
-                        .right =  (LONG)clipRect.Max.X,
-                        .bottom = (LONG)clipRect.Max.Y
-                    };
+                    LONG left   = Clamp(static_cast<LONG>(clipRect.Min.X), 0L, maxW);
+                    LONG top    = Clamp(static_cast<LONG>(clipRect.Min.Y), 0L, maxH);
+                    LONG right  = Clamp(static_cast<LONG>(clipRect.Max.X), left, maxW);
+                    LONG bottom = Clamp(static_cast<LONG>(clipRect.Max.Y), top, maxH);
+                    RECT rect{ left, top, right, bottom };
                     m_DeviceContext->RSSetScissorRects(1, &rect);
                 }
 

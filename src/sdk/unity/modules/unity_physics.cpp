@@ -13,7 +13,7 @@ namespace Unity
         THROW_IF_NULL();
 
         static auto s_Method = typeof().GetMethod("AddForce_Injected", nullptr, true).Wrap();
-        s_Method.InternalCall<void>(*this, &force, mode);
+        Detail::CallInjected<void>(s_Method, *this, &force, mode);
     }
 
     Vector3 Rigidbody::GetVelocity()
@@ -86,14 +86,14 @@ namespace Unity
         static auto s_Method = typeof().GetMethod("get_bounds_Injected", nullptr, true).Wrap();
 
         Bounds ret;
-        s_Method.InternalCall<void>(*this, &ret);
+        Detail::CallInjected<void>(s_Method, *this, &ret);
 
         return ret;
     }
 
     System::Type BoxCollider::typeof()
     {
-        static System::Type s_Type = System::Type::GetType("UnityEngine.PhysicsModule", "UnityEngine", "BoxCollider2D", true);
+        static System::Type s_Type = System::Type::GetType("UnityEngine.PhysicsModule", "UnityEngine", "BoxCollider", true);
         return s_Type;
     }
 
@@ -104,7 +104,7 @@ namespace Unity
         static auto s_Method = typeof().GetMethod("get_center_Injected", nullptr, true).Wrap();
 
         Vector3 ret;
-        s_Method.InternalCall<void>(*this, &ret);
+        Detail::CallInjected<void>(s_Method, *this, &ret);
 
         return ret;
     }
@@ -116,7 +116,7 @@ namespace Unity
         static auto s_Method = typeof().GetMethod("get_size_Injected", nullptr, true).Wrap();
 
         Vector3 ret;
-        s_Method.InternalCall<void>(*this, &ret);
+        Detail::CallInjected<void>(s_Method, *this, &ret);
 
         return ret;
     }

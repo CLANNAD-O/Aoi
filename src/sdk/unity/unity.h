@@ -2,8 +2,6 @@
 
 #include "../core.h"
 
-inline constexpr size_t AOI_UNITY_BOX_POOL_SIZE = 4;
-
 namespace Aoi::Unity
 {
     enum class Backend : uint8
@@ -38,27 +36,27 @@ public: static System::Type typeof() { return s_Type; }
 
 #define STATIC_FIELD(n, t)                            \
 private: static inline System::IntPtr s_ ## n = System::RequestStaticField(s_Type, #n);\
-public: static t& n() { return *(t*)s_ ## n ## .Value; }
+public: static t& n() { if (s_ ## n.Value == nullptr) System::ThrowHelper::ThrowNullRefException(); return *(t*)s_ ## n.Value; }
 
 #define FIELD(n, t)                                   \
 private: static inline System::Int32 s_ ## n = System::RequestFieldOffset(s_Type, #n);     \
-public: t& n() const { THROW_IF_NULL(); return *(t*)((char*)m_Ptr + s_ ## n ## .Value); }
+public: t& n() const { THROW_IF_NULL(); return *(t*)((char*)m_Ptr + s_ ## n.Value); }
 
 #define FIELD_EX(f, n, t)                                   \
 private: static inline System::Int32 s_ ## f = System::RequestFieldOffset(s_Type, n); \
-public: t& f() const { THROW_IF_NULL(); return *(t*)((char*)m_Ptr + s_ ## f ## .Value); }
+public: t& f() const { THROW_IF_NULL(); return *(t*)((char*)m_Ptr + s_ ## f.Value); }
 
 #define STATIC_PROPERTY(n, t)                            \
-private: static inline System::IntPtr s_ ## n = System::RequestStaticField(s_Type, "<" ## #n ## ">k__BackingField");        \
-public: static t& n() { return *(t*)s_ ## n ## .Value; }
+private: static inline System::IntPtr s_ ## n = System::RequestStaticField(s_Type, "<" #n ">k__BackingField");        \
+public: static t& n() { if (s_ ## n.Value == nullptr) System::ThrowHelper::ThrowNullRefException(); return *(t*)s_ ## n.Value; }
 
 #define PROPERTY(n, t) \
-private: static inline System::Int32 s_ ## n = System::RequestFieldOffset(s_Type, "<" ## #n ## ">k__BackingField"); \
-public: t& n() const { THROW_IF_NULL(); return *(t*)((char*)m_Ptr + s_ ## n ## .Value); }
+private: static inline System::Int32 s_ ## n = System::RequestFieldOffset(s_Type, "<" #n ">k__BackingField"); \
+public: t& n() const { THROW_IF_NULL(); return *(t*)((char*)m_Ptr + s_ ## n.Value); }
 
 #define ENUM_VALUE(n)                                 \
 private: static inline System::UInt32 s_ ## n = System::RequestEnum(s_Type, #n); \
-public: static uint32_t n() { return s_ ## n ## .Value; }
+public: static uint32_t n() { return s_ ## n.Value; }
 
 #define METHOD(n)\
 static inline System::MethodInfo s_ ## n = System::RequestMethod(s_Type, #n, nullptr)
@@ -108,16 +106,19 @@ struct MonoError { union { uint32_t Init; struct { uint16_t ErrorCode, Flags; vo
 
 void uvm_assembly_foreach(void(*func)(void*,void*), void* data);
 UvmAssembly* uvm_assembly_find(const char* name);
-const char* uvm_domain_get_friendly_name(UvmDomain* domain);
 const char* uvm_image_get_name(UvmImage* image);
 UvmImage* uvm_assembly_get_image(UvmAssembly* assembly);
+UvmAssembly* uvm_image_get_assembly(UvmImage* image);
+UvmReflectionAssembly* uvm_assembly_get_object(UvmAssembly* assembly);
 UvmAssembly** uvm_domain_get_assemblies(UvmDomain* domain, size_t* size);
 const char* uvm_assembly_get_name(UvmAssembly* uvmAssembly);
 UvmImage* uvm_get_corlib();
 UvmDomain* uvm_get_root_domain();
 UvmDomain* uvm_domain_get();
+UvmThread* uvm_thread_current();
 UvmThread* uvm_thread_attach(UvmDomain* domain);
 void uvm_thread_detach(UvmThread* thread);
+void uvm_free(void* ptr);
 const char* uvm_method_get_name(UvmMethod* method);
 UvmClass* uvm_class_from_name(UvmImage* image, const char* namespaze, const char* name);
 UvmType* uvm_class_get_type(UvmClass* klass);
@@ -158,7 +159,8 @@ UvmString* uvm_string_new_len(const char* str, uint32_t length);
 UvmString* uvm_string_new_utf16(const wchar_t* str, uint32_t length);
 uint32_t uvm_method_get_flags(UvmMethod* method, uint32_t* iflags);
 UvmObject* uvm_object_new(UvmClass* klass);
-void* uvm_gchandle_new(UvmObject* obj, bool pinned);
+UvmObject* uvm_value_box(UvmClass* klass, void* data);
+uint32_t uvm_gchandle_new(UvmObject* obj, bool pinned);
 void uvm_runtime_object_init(UvmObject* obj);
 void* uvm_array_new(UvmClass* eklass, size_t count);
 UvmClass* uvm_array_class_get(UvmClass* eklass, uint32_t rank = 1);
@@ -168,8 +170,7 @@ bool uvm_class_is_valuetype(UvmClass* klass);
 UvmClass* uvm_method_get_class(UvmMethod* method);
 void uvm_gc_wbarrier_set_field(const UvmObject* obj, UvmObject** field, UvmObject* value);
 void* uvm_lookup_internal_call(UvmMethod* method);
-void* uvm_resolve_icall(const char* name);
-void uvm_gchandle_free(void* handle);
+void uvm_gchandle_free(uint32_t handle);
 UvmClass* uvm_methodinfo_get_class();
 UvmReflectionMethod* uvm_method_get_object(UvmMethod* method);
 UvmClass* uvm_fieldinfo_get_class();

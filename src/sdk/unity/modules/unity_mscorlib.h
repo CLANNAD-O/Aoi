@@ -83,12 +83,10 @@ namespace System
 
     namespace Internal
     {
-        void*   UvmMethodGetThunk(void* uvmMethod);
-        void*   UvmMethodGetAddress(void* uvmMethod);
         void*   Invoke(void* method, void* __this, void** args, void** ex);
         void    GCSetField(const System::Object& __this, const System::Object* field, const System::Object& value);
-        size_t  CreateBoxPool(System::Type type);
-        void*   GetBoxedObject(size_t index);
+        void*   BoxValue(System::Type type, const void* val);
+        void*   BoxDefault(System::Type type);
     }
 }
 
@@ -187,12 +185,12 @@ namespace System
 
     struct GCHandle
     {
-                                GCHandle(void* v) : Handle(v) {}
+                                GCHandle(uint32_t v = 0) : Handle(v) {}
 
         static GCHandle         Alloc(Object obj, bool pinned);
         void                    Free();
 
-        void*                   Handle;
+        uint32_t                Handle = 0;
     };
 
     template <IsValType T>
@@ -405,7 +403,7 @@ namespace System
 
         static Array            CreateInstance(Type elementType, size_t len);
 
-        int                     Length() const { THROW_IF_NULL(); return (int)m_UvmArray->Length; }
+        int                     Length() const { THROW_IF_NULL(); return (int)(uint32_t)m_UvmArray->Length; }
     };
 
     template <IsDotNetType T>
@@ -419,17 +417,17 @@ namespace System
         static Type             typeof()                    { static Type s_Type = T::typeof().MakeArrayType(); return s_Type; }
         static Array<T>         CreateInstance(size_t len)  { return std::bit_cast<Array<T>>(Array<>::CreateInstance(T::typeof(), len)); }
 
-        T*                      begin()                     { THROW_IF_NULL(); return (T*)&m_UvmArray->Elements; }
-        T*                      end()                       { THROW_IF_NULL(); return (T*)&m_UvmArray->Elements + m_UvmArray->Length; }
-        const T*                begin() const               { THROW_IF_NULL(); return (T*)&m_UvmArray->Elements; }
-        const T*                end() const                 { THROW_IF_NULL(); return (T*)&m_UvmArray->Elements + m_UvmArray->Length; }
+        T*                      begin() requires IsValType<T>       { THROW_IF_NULL(); return (T*)&m_UvmArray->Elements; }
+        T*                      end() requires IsValType<T>         { THROW_IF_NULL(); return (T*)&m_UvmArray->Elements + (uint32_t)m_UvmArray->Length; }
+        const T*                begin() const                       { THROW_IF_NULL(); return (T*)&m_UvmArray->Elements; }
+        const T*                end() const                         { THROW_IF_NULL(); return (T*)&m_UvmArray->Elements + (uint32_t)m_UvmArray->Length; }
 
-        T&                      operator[](size_t i)        { THROW_IF_NULL(); THROW_IF_GE(i, m_UvmArray->Length); return begin()[i]; }
-        const T&                operator[](size_t i) const  { THROW_IF_NULL(); THROW_IF_GE(i, m_UvmArray->Length); return begin()[i]; }
+        T&                      operator[](size_t i) requires IsValType<T> { THROW_IF_NULL(); THROW_IF_GE(i, (size_t)(uint32_t)m_UvmArray->Length); return begin()[i]; }
+        const T&                operator[](size_t i) const                 { THROW_IF_NULL(); THROW_IF_GE(i, (size_t)(uint32_t)m_UvmArray->Length); return begin()[i]; }
 
-        int                     Length() const              { THROW_IF_NULL(); return (int)m_UvmArray->Length; }
+        int                     Length() const              { THROW_IF_NULL(); return (int)(uint32_t)m_UvmArray->Length; }
 
-        const T&                GetValue(size_t i) const    { THROW_IF_NULL(); THROW_IF_GE(i, m_UvmArray->Length); return *((const T*)&m_UvmArray->Elements + i);  }
+        const T&                GetValue(size_t i) const    { THROW_IF_NULL(); THROW_IF_GE(i, (size_t)(uint32_t)m_UvmArray->Length); return *((const T*)&m_UvmArray->Elements + i);  }
         void                    SetValue(const T& val, size_t i) const;
 
         friend class List<T>;
@@ -441,7 +439,7 @@ namespace System
 
         static Type             typeof();
 
-        static Array<UInt32>    GetValues(Type enumType);
+        static Array<void>      GetValues(Type enumType);
         static Array<String>    GetNames(Type enumType);
 
         const UInt32 Value;
@@ -453,51 +451,22 @@ namespace System
     public:
         using Object::Object;
 
-        static Type             typeof();
+        static Type             typeof() { return T::typeof(); }
 
         void                    SetValue(T val) const { Unbox() = val; }
         T&                      Unbox() const { THROW_IF_NULL(); return *(T*)((char*)m_Ptr + sizeof(void*) * 2); }
-
-        static void             ResetIndex() { s_PoolIndex = 0; }
-
-    private:
-        inline static Aoi::Optional<size_t> s_PoolOffset;
-        inline static size_t s_PoolIndex = 0;
-
-        friend Boxed<T> Box<T>(const T& val);
-        friend Boxed<T> Box<T>();
     };
 
     template <IsValType T>
     Boxed<T> Box(const T& val)
     {
-        if (!Boxed<T>::s_PoolOffset.HasValue())
-            Boxed<T>::s_PoolOffset = Internal::CreateBoxPool(T::typeof());
-
-        size_t& poolOffset = Boxed<T>::s_PoolOffset.Value();
-        size_t& poolIndex = Boxed<T>::s_PoolIndex;
-
-        Boxed<T> obj = std::bit_cast<Boxed<T>>(Internal::GetBoxedObject(poolOffset + poolIndex));
-        poolIndex = (poolIndex + 1) % AOI_UNITY_BOX_POOL_SIZE;
-
-        obj.SetValue(val);
-
-        return obj;
+        return std::bit_cast<Boxed<T>>(Internal::BoxValue(T::typeof(), &val));
     }
 
     template <IsValType T>
     Boxed<T> Box()
     {
-        if (!Boxed<T>::s_PoolOffset.HasValue())
-            Boxed<T>::s_PoolOffset = Internal::CreateBoxPool(T::typeof());
-
-        size_t& poolOffset = Boxed<T>::s_PoolOffset.Value();
-        size_t& poolIndex = Boxed<T>::s_PoolIndex;
-
-        Boxed<T> obj = std::bit_cast<Boxed<T>>(Internal::GetBoxedObject(poolOffset + poolIndex));
-        poolIndex = (poolIndex + 1) % AOI_UNITY_BOX_POOL_SIZE;
-
-        return obj;
+        return std::bit_cast<Boxed<T>>(Internal::BoxDefault(T::typeof()));
     }
 
     namespace MethodAttributes
@@ -569,7 +538,7 @@ namespace System
         void*                   GetThunk() const;
         void*                   GetICall() const;
                                 
-                                template <typename RetT, typename... Args> requires IsRefType<RetT> && (IsInvokeArgType<Args> && ...)
+                                template <typename RetT, typename... Args> requires (std::is_void_v<RetT> || IsRefType<RetT>) && (IsInvokeArgType<Args> && ...)
                                 RetT Invoke(Args... args);
 
         MethodInfoWrapper       Wrap(int flags = MethodInfoWrapperFlags::Each) const;
@@ -593,11 +562,11 @@ namespace System
                                 RetT InternalCall(Args... args);
 
         MethodInfo              Method = null;
-        void*                   Address;
-        void*                   Thunk;
-        void*                   ICall;
-        uint32_t                Flags;
-        uint32_t                ImplFlags;
+        void*                   Address = nullptr;
+        void*                   Thunk = nullptr;
+        void*                   ICall = nullptr;
+        uint32_t                Flags = 0;
+        uint32_t                ImplFlags = 0;
 
     private:
         struct MonoError
@@ -706,15 +675,15 @@ namespace System
 
         static Type             typeof()                        { static Type s_Type = List<>::typeof().MakeGenericType({T::typeof()}); return s_Type; }
 
-        const T&                operator[](size_t i) const      { THROW_IF_NULL(); Fields* f = (Fields*)m_Ptr; THROW_IF_GE(i, f->Size); return begin()[i]; }
+        const T&                operator[](size_t i) const      { THROW_IF_NULL(); Fields* f = (Fields*)m_Ptr; if (f->Items == null || f->Size <= 0 || i >= (size_t)f->Size) ThrowHelper::ThrowArgumentOutOfRangeException(); return begin()[i]; }
 
-        const T*                begin() const                   { THROW_IF_NULL(); Fields* f = (Fields*)m_Ptr; return (T*)&f->Items.m_UvmArray->Elements; }
-        const T*                end() const                     { THROW_IF_NULL(); Fields* f = (Fields*)m_Ptr; return (T*)&f->Items.m_UvmArray->Elements + f->Size; }
-        T*                      begin() requires IsValType<T>   { THROW_IF_NULL(); Fields* f = (Fields*)m_Ptr; return (T*)&f->Items.m_UvmArray->Elements; }
-        T*                      end() requires IsValType<T>     { THROW_IF_NULL(); Fields* f = (Fields*)m_Ptr; return (T*)&f->Items.m_UvmArray->Elements + f->Size; }
+        const T*                begin() const                   { THROW_IF_NULL(); Fields* f = (Fields*)m_Ptr; return (f->Items == null || f->Size <= 0) ? nullptr : (T*)&f->Items.m_UvmArray->Elements; }
+        const T*                end() const                     { THROW_IF_NULL(); Fields* f = (Fields*)m_Ptr; return (f->Items == null || f->Size <= 0) ? nullptr : (T*)&f->Items.m_UvmArray->Elements + f->Size; }
+        T*                      begin() requires IsValType<T>   { THROW_IF_NULL(); Fields* f = (Fields*)m_Ptr; return (f->Items == null || f->Size <= 0) ? nullptr : (T*)&f->Items.m_UvmArray->Elements; }
+        T*                      end() requires IsValType<T>     { THROW_IF_NULL(); Fields* f = (Fields*)m_Ptr; return (f->Items == null || f->Size <= 0) ? nullptr : (T*)&f->Items.m_UvmArray->Elements + f->Size; }
 
         int                     Count() const                   { THROW_IF_NULL(); return ((Fields*)m_Ptr)->Size; }
-        int                     Capacity() const                { THROW_IF_NULL(); return ((Fields*)m_Ptr)->Items.Length(); }
+        int                     Capacity() const                { THROW_IF_NULL(); Fields* f = (Fields*)m_Ptr; return f->Items == null ? 0 : f->Items.Length(); }
         
         T                       GetValue(size_t i) const;
         void                    SetValue(const T& val, size_t i) const;
@@ -759,29 +728,56 @@ namespace System
             TValue              Value; 
         };
 
-        struct Fields 
-        { 
-            void*               Object[2];
-            void*               Buckets;
-            Array<Entry>        Entries;
-            int                 Count;
-                                /*...*/
-        };
+        static uint32_t GetEntriesFieldOffset()
+        {
+            static uint32_t s_Offset = []() -> uint32_t
+            {
+                FieldInfo fi = typeof().GetField("_entries");
+                if (fi == null)
+                    fi = typeof().GetField("entries");
+                return fi != null ? fi.GetFieldOffset() : 0;
+            }();
+            return s_Offset;
+        }
+
+        static uint32_t GetCountFieldOffset()
+        {
+            static uint32_t s_Offset = []() -> uint32_t
+            {
+                FieldInfo fi = typeof().GetField("_count");
+                if (fi == null)
+                    fi = typeof().GetField("count");
+                return fi != null ? fi.GetFieldOffset() : 0;
+            }();
+            return s_Offset;
+        }
+
+        Array<Entry> GetEntriesArray() const
+        {
+            const uint32_t off = GetEntriesFieldOffset();
+            return off != 0 ? *(Array<Entry>*)((char*)m_Ptr + off) : Array<Entry>(null);
+        }
+
+        int GetEntryLimit() const
+        {
+            const uint32_t off = GetCountFieldOffset();
+            return off != 0 ? *(int*)((char*)m_Ptr + off) : 0;
+        }
 
     public:
 
         class Iterator
         {
         public:
-                                Iterator(Entry* _this, Entry* end) : m_This(_this - 1), m_End(end) { MoveNext(); }
+                                Iterator(Entry* cur, Entry* end) : m_This(cur), m_End(end) { SkipInvalid(); }
 
-            Iterator&           operator++() { if (m_This != m_End) MoveNext(); return *this; }
+            Iterator&           operator++() { if (m_This < m_End) { ++m_This; SkipInvalid(); } return *this; }
             bool                operator!=(const Iterator& other) const { return m_This != other.m_This; }
             Entry&              operator*() const { return *m_This; }
 
         private:
 
-            void                MoveNext() { do { ++m_This; } while (m_This != m_End && m_This->Hash < 0); }
+            void                SkipInvalid() { while (m_This < m_End && m_This->Hash < 0) ++m_This; }
 
             Entry*              m_This;
             Entry*              m_End;
@@ -790,15 +786,23 @@ namespace System
         Iterator begin()
         {
             THROW_IF_NULL();
-            auto entries = ((Fields*)m_Ptr)->Entries;
-            return Iterator(entries.begin(), entries.end()); 
+            Array<Entry> entries = GetEntriesArray();
+            if (entries == null)
+                return Iterator(nullptr, nullptr);
+            const int limit = Aoi::Clamp(GetEntryLimit(), 0, entries.Length());
+            Entry* base = entries.begin();
+            return Iterator(base, base + limit);
         }
 
         Iterator end()
         {
             THROW_IF_NULL();
-            auto entries = ((Fields*)m_Ptr)->Entries;
-            return Iterator(entries.end(), entries.end()); 
+            Array<Entry> entries = GetEntriesArray();
+            if (entries == null)
+                return Iterator(nullptr, nullptr);
+            const int limit = Aoi::Clamp(GetEntryLimit(), 0, entries.Length());
+            Entry* endPtr = entries.begin() + limit;
+            return Iterator(endPtr, endPtr);
         }
     };
 
@@ -818,10 +822,11 @@ namespace System
     { 
         THROW_IF_NULL();
 
-        Fields* fields = (Fields*)m_Ptr; 
+        Fields* fields = (Fields*)m_Ptr;
+        if (fields->Items == null || fields->Size <= 0 || i >= (size_t)fields->Size)
+            ThrowHelper::ThrowArgumentOutOfRangeException();
 
-        THROW_IF_GE(i, (size_t)fields->Size); 
-        return *((T*)&fields->Items.GetValue(i));  
+        return fields->Items.GetValue(i);
     }
 
     template <IsDotNetType T>
@@ -830,7 +835,8 @@ namespace System
         THROW_IF_NULL(); 
 
         Fields* fields = (Fields*)m_Ptr; 
-        THROW_IF_GE(i, fields->Size);
+        if (fields->Items == null || fields->Size <= 0 || i >= (size_t)fields->Size)
+            ThrowHelper::ThrowArgumentOutOfRangeException();
 
         fields->Items.SetValue(val, i);
         fields->Version++;
@@ -840,14 +846,14 @@ namespace System
     void Array<T>::SetValue(const T& val, size_t i) const
     {
         THROW_IF_NULL();
-        THROW_IF_GE(i, m_UvmArray->Length);
+        THROW_IF_GE(i, (size_t)(uint32_t)m_UvmArray->Length);
 
         T* target = (T*)&m_UvmArray->Elements + i;
 
         if constexpr (IsValType<T>)
             *target = val;
         else
-            Internal::GCSetField(m_Ptr, target, val);
+            Internal::GCSetField(*this, (const Object*)target, val);
     }
 
     template <typename T>
@@ -887,8 +893,21 @@ namespace System
     template <typename T>
     auto MonoPackArg(const T& val)
     {
-        if constexpr (IsStructValType<std::remove_cvref_t<T>>)
+        using RawT = std::remove_cvref_t<T>;
+        if constexpr (IsStructValType<RawT>)
             return Box(val);
+        else if constexpr (IsBuiltInValType<RawT>)
+            return val.Value;
+        else
+            return val;
+    }
+
+    template <typename T>
+    auto Il2CppPackArg(const T& val)
+    {
+        using RawT = std::remove_cvref_t<T>;
+        if constexpr (IsBuiltInValType<RawT>)
+            return val.Value;
         else
             return val;
     }
@@ -896,7 +915,8 @@ namespace System
     template <typename RetT, typename... Args>
     RetT MethodInfoWrapper::Call(Args... args)
     {
-        AOI_ASSERT(Thunk != nullptr);
+        if (Thunk == nullptr)
+            ThrowHelper::ThrowNullRefException();
         AOI_ASSERT((Flags & MethodAttributes::Abstract) == 0);
 
         if (Aoi::Unity::IsMono())
@@ -928,18 +948,19 @@ namespace System
         }
         else
         {
-            using Il2CppFunc = Il2CppAbiRetT<RetT>(*)(Args..., void*);
+            using Il2CppFunc = Il2CppAbiRetT<RetT>(*)(decltype(Il2CppPackArg(args))..., void*);
             Il2CppFunc thunk = (Il2CppFunc)Thunk;
+            void* methodInfo = Method.m_UvmReflectionMethod != nullptr ? Method.m_UvmReflectionMethod->m_UvmMethod : nullptr;
 
             try
             {
                 if constexpr (std::is_void_v<RetT>)
                 {
-                    thunk(args..., Method.m_UvmReflectionMethod->m_UvmMethod);
+                    thunk(Il2CppPackArg(args)..., methodInfo);
                 }
                 else
                 {
-                    return std::bit_cast<RetT>(thunk(args..., Method.m_UvmReflectionMethod->m_UvmMethod));
+                    return std::bit_cast<RetT>(thunk(Il2CppPackArg(args)..., methodInfo));
                 }
             }
             catch (Il2CppExceptionWrapper ex)
@@ -952,59 +973,69 @@ namespace System
     template <typename RetT, typename... Args>
     RetT MethodInfoWrapper::InternalCall(Args... args)
     {
-        AOI_ASSERT(ICall != nullptr);
+        if (ICall == nullptr)
+            ThrowHelper::ThrowNullRefException();
         AOI_ASSERT((ImplFlags & 4096) != 0);
 
         if (Aoi::Unity::IsMono())
         {
-            using MonoFunc = MonoAbiRetT<RetT>(*)(Args..., void*);
+            using MonoFunc = MonoAbiRetT<RetT>(*)(decltype(Il2CppPackArg(args))..., void*);
             MonoFunc icall = (MonoFunc)ICall;
 
             MonoError err{};
             if constexpr (std::is_void_v<RetT>)
-                icall(args..., &err);
+                icall(Il2CppPackArg(args)..., &err);
             else if constexpr (IsStructValType<RetT>)
-                return icall(args..., &err).Unbox();
-            else if constexpr (IsRefType<RetT>)
-                return std::bit_cast<RetT>(icall(args..., &err));
+                return icall(Il2CppPackArg(args)..., &err).Unbox();
             else
-                return std::bit_cast<RetT>(icall(args..., &err));
+                return std::bit_cast<RetT>(icall(Il2CppPackArg(args)..., &err));
         }
         else
         {
-            using Il2CppFunc = Il2CppAbiRetT<RetT>(*)(Args..., void*);
+            using Il2CppFunc = Il2CppAbiRetT<RetT>(*)(decltype(Il2CppPackArg(args))..., void*);
             Il2CppFunc icall = (Il2CppFunc)ICall;
             void* methodInfo = Method.m_UvmReflectionMethod != nullptr ? Method.m_UvmReflectionMethod->m_UvmMethod : nullptr;
 
-            if constexpr (std::is_void_v<RetT>)
-                icall(args..., methodInfo);
-            else
-                return std::bit_cast<RetT>(icall(args..., methodInfo));
+            try
+            {
+                if constexpr (std::is_void_v<RetT>)
+                    icall(Il2CppPackArg(args)..., methodInfo);
+                else
+                    return std::bit_cast<RetT>(icall(Il2CppPackArg(args)..., methodInfo));
+            }
+            catch (Il2CppExceptionWrapper ex)
+            {
+                throw std::bit_cast<System::Exception>(ex);
+            }
         }
     }
 
-    template <typename RetT, typename... Args> requires IsRefType<RetT> && (IsInvokeArgType<Args> && ...)
+    template <typename RetT, typename... Args> requires (std::is_void_v<RetT> || IsRefType<RetT>) && (IsInvokeArgType<Args> && ...)
     RetT MethodInfo::Invoke(Args... args)
     {
         THROW_IF_NULL();
 
         bool isStatic = IsStatic();
         void* uvmMethod = m_UvmReflectionMethod->m_UvmMethod;
-
-        if constexpr (sizeof... (args) == 0)
-            AOI_ASSERT(isStatic);
-
         void* ex = nullptr;
+        void* ret = nullptr;
 
-        void* packedArgs[] = { this->Pack(args)... };
-        size_t nArgs = sizeof(packedArgs) / sizeof(void*);
-
-        void* ret;
-
-        if (isStatic)
-            ret = Internal::Invoke(uvmMethod, nullptr, packedArgs, &ex);
+        if constexpr (sizeof...(args) == 0)
+        {
+            if (!isStatic)
+                ThrowHelper::ThrowNullRefException();
+            ret = Internal::Invoke(uvmMethod, nullptr, nullptr, &ex);
+        }
         else
-            ret = Internal::Invoke(uvmMethod, packedArgs[0], nArgs == 1 ? nullptr : packedArgs + 1, &ex);
+        {
+            void* packedArgs[] = { this->Pack(args)... };
+            constexpr size_t nArgs = sizeof...(args);
+
+            if (isStatic)
+                ret = Internal::Invoke(uvmMethod, nullptr, packedArgs, &ex);
+            else
+                ret = Internal::Invoke(uvmMethod, packedArgs[0], nArgs == 1 ? nullptr : packedArgs + 1, &ex);
+        }
 
         if (ex != nullptr)
             throw std::bit_cast<Exception>(ex);
@@ -1063,7 +1094,7 @@ namespace System
     {
         THROW_IF_NULL();
 
-        static auto s_Add = GetType().GetMethod("Add", {}, true).Wrap();
+        static auto s_Add = typeof().GetMethod("Add", {}, true).Wrap();
 
         s_Add.Call<void>(*this, item);
     }
@@ -1071,8 +1102,11 @@ namespace System
     template <typename T>
     String String::Join(String separator, const IEnumerable<T>* values)
     {
-        static auto s_Method = typeof().GetMethod("Join", "System.String(System.String,System.Collections.Generic.IEnumerable<T>)", true)
-            .MakeGenericMethod({T::typeof()}).GetThunk();
+        if (values == nullptr)
+            ThrowHelper::ThrowNullRefException();
+
+        static auto s_Method = typeof().GetMethod("Join", "System.String(System.String,System.Collections.Generic.IEnumerable`1", true)
+            .MakeGenericMethod({T::typeof()}).Wrap();
 
         return s_Method.Call<String, String, void*>(separator, *(void**)values);
     }
@@ -1107,7 +1141,7 @@ namespace System
     {
         THROW_IF_NULL();
 
-        static auto s_Add = GetType().GetMethod("Add", {}, true).Wrap();
+        static auto s_Add = typeof().GetMethod("Add", {}, true).Wrap();
         s_Add.Call<void>(*this, key, val);
     }
 
@@ -1116,8 +1150,8 @@ namespace System
     {
         THROW_IF_NULL();
 
-        static auto s_Add = GetType().GetMethod("get_Count", {}, true).Wrap();
-        return s_Add.Call<int>(*this);
+        static auto s_Count = typeof().GetMethod("get_Count", {}, true).Wrap();
+        return s_Count.Call<int>(*this);
     }
 
     template <IsDictParam TKey, IsDictParam TValue>

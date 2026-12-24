@@ -69,9 +69,9 @@ namespace Unity
 
     Quaternion Quaternion::Euler(float x, float y, float z)
     {
-        x *= 0.5f;
-        y *= 0.5f;
-        z *= 0.5f;
+        x = Aoi::DegToRad(x) * 0.5f;
+        y = Aoi::DegToRad(y) * 0.5f;
+        z = Aoi::DegToRad(z) * 0.5f;
 
         const float cx = cosf(x), sx = sinf(x);
         const float cy = cosf(y), sy = sinf(y);
@@ -161,7 +161,7 @@ namespace Unity
     bool AsyncOperation::GetIsDone()
     {
         THROW_IF_NULL();
-        static auto s_Method = typeof().GetMethod("get_IsDone", nullptr, true).Wrap();
+        static auto s_Method = typeof().GetMethod("get_isDone", nullptr, true).Wrap();
         return s_Method.Call<bool>(*this);
     }
 
@@ -186,8 +186,8 @@ namespace Unity
 
     Object Object::Instantiate(Object original, const Vector3& position, const Quaternion& rotation)
     {
-        static auto s_Method = typeof().GetMethod("Internal_InstantiateSingle_Injected", nullptr, true).Wrap();
-        return s_Method.InternalCall<Object>(original, &position, &rotation);
+        static auto s_Method = typeof().GetMethod("Instantiate", "UnityEngine.Object(UnityEngine.Object,UnityEngine.Vector3,UnityEngine.Quaternion)", true).Wrap();
+        return s_Method.Call<Object>(original, position, rotation);
     }
 
     System::Array<Object> Object::FindObjectsOfType(System::Type type)
@@ -301,7 +301,7 @@ namespace Unity
         THROW_IF_NULL();
         static auto s_Method = typeof().GetMethod("get_position_Injected", nullptr, true).Wrap();
         Vector3 ret;
-        s_Method.InternalCall<void>(*this, &ret);
+        Detail::CallInjected<void>(s_Method, *this, &ret);
         return ret;
     }
 
@@ -309,7 +309,7 @@ namespace Unity
     {
         THROW_IF_NULL();
         static auto s_Method = typeof().GetMethod("set_position_Injected", nullptr, true).Wrap();
-        s_Method.InternalCall<void>(*this, &value);
+        Detail::CallInjected<void>(s_Method, *this, &value);
     }
 
     Vector3 Transform::GetLocalPosition()
@@ -317,7 +317,7 @@ namespace Unity
         THROW_IF_NULL();
         static auto s_Method = typeof().GetMethod("get_localPosition_Injected", nullptr, true).Wrap();
         Vector3 ret;
-        s_Method.InternalCall<void>(*this, &ret);
+        Detail::CallInjected<void>(s_Method, *this, &ret);
         return ret;
     }
 
@@ -325,7 +325,7 @@ namespace Unity
     {
         THROW_IF_NULL();
         static auto s_Method = typeof().GetMethod("set_localPosition_Injected", nullptr, true).Wrap();
-        s_Method.InternalCall<void>(*this, &value);
+        Detail::CallInjected<void>(s_Method, *this, &value);
     }
 
     Quaternion Transform::GetRotation()
@@ -333,7 +333,7 @@ namespace Unity
         THROW_IF_NULL();
         static auto s_Method = typeof().GetMethod("get_rotation_Injected", nullptr, true).Wrap();
         Quaternion ret;
-        s_Method.InternalCall<void>(*this, &ret);
+        Detail::CallInjected<void>(s_Method, *this, &ret);
         return ret;
     }
 
@@ -341,7 +341,7 @@ namespace Unity
     {
         THROW_IF_NULL();
         static auto s_Method = typeof().GetMethod("set_rotation_Injected", nullptr, true).Wrap();
-        s_Method.InternalCall<void>(*this, &value);
+        Detail::CallInjected<void>(s_Method, *this, &value);
     }
 
     Transform Transform::GetParent()
@@ -375,7 +375,7 @@ namespace Unity
         THROW_IF_NULL();
         static auto s_Method = typeof().GetMethod("get_localScale_Injected", nullptr, true).Wrap();
         Vector3 ret;
-        s_Method.InternalCall<void>(*this, &ret);
+        Detail::CallInjected<void>(s_Method, *this, &ret);
         return ret;
     }
 
@@ -383,7 +383,7 @@ namespace Unity
     {
         THROW_IF_NULL();
         static auto s_Method = typeof().GetMethod("set_localScale_Injected", nullptr, true).Wrap();
-        s_Method.InternalCall<void>(*this, &value);
+        Detail::CallInjected<void>(s_Method, *this, &value);
     }
 
     Transform Transform::Find(System::String n)
@@ -552,7 +552,7 @@ namespace Unity
     System::Array<Component> GameObject::GetComponentsInChildren(System::Type type, bool includeInactive)
     {
         THROW_IF_NULL();
-        static auto s_Method = typeof().GetMethod("GetComponentsInChildren", "Component[](System.Type,System.Boolean)", true).Wrap();
+        static auto s_Method = typeof().GetMethod("GetComponentsInChildren", "UnityEngine.Component[](System.Type,System.Boolean)", true).Wrap();
         return s_Method.Call<System::Array<Component>>(*this, type, includeInactive);
     }
 
@@ -614,10 +614,11 @@ namespace Unity
 
     Vector3 Camera::WorldToScreenPoint(const Vector3& worldPos, MonoOrStereoscopicEye eye)
     {
+        THROW_IF_NULL();
         static auto s_Method = typeof().GetMethod("WorldToScreenPoint_Injected", nullptr, true).Wrap();
 
         Vector3 ret;
-        s_Method.InternalCall<void>(*this, &worldPos, (int)eye, &ret);
+        Detail::CallInjected<void>(s_Method, *this, &worldPos, (int)eye, &ret);
 
         return ret;
     }
@@ -669,7 +670,7 @@ namespace Unity
         THROW_IF_NULL();
         static auto s_Method = typeof().GetMethod("get_pixelRect_Injected", nullptr, true).Wrap();
         Rect ret;
-        s_Method.InternalCall<void>(*this, &ret);
+        Detail::CallInjected<void>(s_Method, *this, &ret);
         return ret;
     }
 
@@ -678,7 +679,7 @@ namespace Unity
         THROW_IF_NULL();
         static auto s_Method = typeof().GetMethod("get_projectionMatrix_Injected", nullptr, true).Wrap();
         Matrix4x4 ret;
-        s_Method.InternalCall<void>(*this, &ret);
+        Detail::CallInjected<void>(s_Method, *this, &ret);
 
         return ret;
     }
@@ -688,7 +689,7 @@ namespace Unity
         THROW_IF_NULL();
         static auto s_Method = typeof().GetMethod("get_worldToCameraMatrix_Injected", nullptr, true).Wrap();
         Matrix4x4 ret;
-        s_Method.InternalCall<void>(*this, &ret);
+        Detail::CallInjected<void>(s_Method, *this, &ret);
         return ret;
     }
 
@@ -865,7 +866,7 @@ namespace Unity
         THROW_IF_NULL();
         static auto s_Method = typeof().GetMethod("get_bounds_Injected", nullptr, true).Wrap();
         Bounds ret;
-        s_Method.InternalCall<void>(*this, &ret);
+        Detail::CallInjected<void>(s_Method, *this, &ret);
         return ret;
     }
 
@@ -929,7 +930,7 @@ namespace Unity
         THROW_IF_NULL();
         static auto s_Method = typeof().GetMethod("get_color_Injected", nullptr, true).Wrap();
         Color ret;
-        s_Method.InternalCall<void>(*this, &ret);
+        Detail::CallInjected<void>(s_Method, *this, &ret);
         return ret;
     }
 
@@ -937,7 +938,7 @@ namespace Unity
     {
         THROW_IF_NULL();
         static auto s_Method = typeof().GetMethod("set_color_Injected", nullptr, true).Wrap();
-        return s_Method.InternalCall<void>(*this, &color);
+        return Detail::CallInjected<void>(s_Method, *this, &color);
     }
 
     System::Type MeshRenderer::typeof()
@@ -977,7 +978,7 @@ namespace Unity
     {
         THROW_IF_NULL();
         static auto s_Method = typeof().GetMethod("SetPosition_Injected", nullptr, true).Wrap();
-        return s_Method.InternalCall<void>(*this, index, &position);
+        return Detail::CallInjected<void>(s_Method, *this, index, &position);
     }
 
     System::Type SkinnedMeshRenderer::typeof()
@@ -992,7 +993,7 @@ namespace Unity
         return s_Type;
     }
 
-    AssetBundle AssetBundle::LoadFromMemory(System::Array<System::Char> binary)
+    AssetBundle AssetBundle::LoadFromMemory(System::Array<System::Byte> binary)
     {
         static auto s_Method = typeof().GetMethod("LoadFromMemory", "UnityEngine.AssetBundle(System.Byte[])", true).Wrap();
         return s_Method.Call<AssetBundle>(binary);
@@ -1057,9 +1058,9 @@ namespace Unity
     Vector4 Sprite::GetOuterUVs()
     {
         THROW_IF_NULL();
-        static auto s_Method = typeof().GetMethod("GetInnerUVs_Injected", nullptr, true).Wrap();
+        static auto s_Method = typeof().GetMethod("GetOuterUVs_Injected", nullptr, true).Wrap();
         Vector4 ret;
-        s_Method.InternalCall<void>(*this, &ret);
+        Detail::CallInjected<void>(s_Method, *this, &ret);
         return ret;
     }
 
@@ -1068,7 +1069,7 @@ namespace Unity
         THROW_IF_NULL();
         static auto s_Method = typeof().GetMethod("get_rect_Injected", nullptr, true).Wrap();
         Rect ret;
-        s_Method.InternalCall<void>(*this, &ret);
+        Detail::CallInjected<void>(s_Method, *this, &ret);
         return ret;
     }
 
@@ -1077,7 +1078,7 @@ namespace Unity
         THROW_IF_NULL();
         static auto s_Method = typeof().GetMethod("GetTextureRect_Injected", nullptr, true).Wrap();
         Rect ret;
-        s_Method.InternalCall<void>(*this, &ret);
+        Detail::CallInjected<void>(s_Method, *this, &ret);
         return ret;
     }
 
@@ -1234,35 +1235,5 @@ namespace Unity
     {
         static auto s_Method = typeof().GetMethod("get_current", nullptr, true).Wrap();
         return s_Method.Call<EventSystem>();
-    }
-
-    System::Type PostProcessLayer::typeof()
-    {
-        static System::Type s_Type = System::Type::GetType("Unity.Postprocessing.Runtime", "UnityEngine.Rendering.PostProcessing", "PostProcessLayer", true);
-        return s_Type;
-    }
-
-    CommandBuffer PostProcessLayer::m_LegacyCmdBufferBeforeReflections()
-    {
-        static int s_Offset = typeof().GetField("m_LegacyCmdBufferBeforeReflections", true).GetFieldOffset();
-        return *(CommandBuffer*)((char*)m_Ptr + s_Offset);
-    }
-
-    CommandBuffer PostProcessLayer::m_LegacyCmdBufferBeforeLighting()
-    {
-        static int s_Offset = typeof().GetField("m_LegacyCmdBufferBeforeLighting", true).GetFieldOffset();
-        return *(CommandBuffer*)((char*)m_Ptr + s_Offset);
-    }
-
-    CommandBuffer PostProcessLayer::m_LegacyCmdBufferOpaque()
-    {
-        static int s_Offset = typeof().GetField("m_LegacyCmdBufferOpaque", true).GetFieldOffset();
-        return *(CommandBuffer*)((char*)m_Ptr + s_Offset);
-    }
-
-    CommandBuffer PostProcessLayer::m_LegacyCmdBuffer()
-    {
-        static int s_Offset = typeof().GetField("m_LegacyCmdBuffer", true).GetFieldOffset();
-        return *(CommandBuffer*)((char*)m_Ptr + s_Offset);
     }
 }

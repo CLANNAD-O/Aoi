@@ -91,7 +91,10 @@ namespace Aoi::Menu
                             for (size_t i = 0; i < _countof(g_Tabs); ++i)
                             {
                                 if (TabButton(AOI_LINE + i, App::Loc()[g_Tabs[i].Loc], g_Tabs[i].Icon, g_ActiveTab == i))
+                                {
                                     g_ActiveTab = i;
+                                    Overlay::KeyListenerId() = 0;
+                                }
                             }
                         }
                         Aoi::Gui::EndVertical();

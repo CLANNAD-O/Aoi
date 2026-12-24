@@ -5,6 +5,7 @@
 #include <Windows.h>
 #include <TlHelp32.h>
 #include <bit>
+#include <cwchar>
 
 namespace Aoi::Unity
 {
@@ -15,6 +16,18 @@ namespace Aoi::Unity
 // Classes
 namespace System
 {
+    Type Boolean::typeof()
+    {
+        static Type s_Type = Type::GetType("mscorlib", "System", "Boolean", true);
+        return s_Type;
+    }
+
+    Type Byte::typeof()
+    {
+        static Type s_Type = Type::GetType("mscorlib", "System", "Byte", true);
+        return s_Type;
+    }
+
     Type Int32::typeof()
     {
         static Type s_Type = Type::GetType("mscorlib", "System", "Int32", true);
@@ -53,16 +66,16 @@ namespace System
 
     GCHandle GCHandle::Alloc(Object obj, bool pinned)
     {
-        void* handle = (obj == null) ? nullptr : uvm_gchandle_new(std::bit_cast<UvmObject*>(obj), pinned);
+        uint32_t handle = (obj == null) ? 0 : uvm_gchandle_new(std::bit_cast<UvmObject*>(obj), pinned);
         return GCHandle{handle};
     }
 
     void GCHandle::Free()
     {
-        if (Handle != nullptr)
+        if (Handle != 0)
             uvm_gchandle_free(Handle);
 
-        Handle = nullptr;
+        Handle = 0;
     }
 
     Type Object::typeof()
@@ -82,57 +95,113 @@ namespace System
         return std::bit_cast<Type>(refType);
     }
 
-    //! Crash on boxed objects
     String Object::ToString() const
     {
+        THROW_IF_NULL();
         static MethodInfo s_BaseMethod = typeof().GetMethod("ToString", nullptr, true);
-        return s_BaseMethod.GetVirtualImpl(*this).Wrap().Call<String, Object>(*this);
+        MethodInfo impl = s_BaseMethod.GetVirtualImpl(*this);
+        if (impl == null)
+            return null;
+
+        if (Aoi::Unity::IsIl2Cpp() && uvm_class_is_valuetype(uvm_object_get_class((UvmObject*)m_Ptr)))
+        {
+            void* ex = nullptr;
+            void* ret = Internal::Invoke(impl.m_UvmReflectionMethod->m_UvmMethod, m_Ptr, nullptr, &ex);
+            if (ex != nullptr)
+                throw std::bit_cast<Exception>(ex);
+            return std::bit_cast<String>(ret);
+        }
+        return impl.Wrap().Call<String, Object>(*this);
     }
 
     bool Object::Equals(Object obj) const
     {
+        THROW_IF_NULL();
         static MethodInfo s_BaseMethod = typeof().GetMethod("Equals", "System.Boolean(System.Object)", true);
-        return s_BaseMethod.GetVirtualImpl(*this).Wrap().Call<bool, Object, Object>(*this, obj);
+        MethodInfo impl = s_BaseMethod.GetVirtualImpl(*this);
+        if (impl == null)
+            return false;
+
+        if (Aoi::Unity::IsIl2Cpp() && uvm_class_is_valuetype(uvm_object_get_class((UvmObject*)m_Ptr)))
+        {
+            void* args[] = { obj.GetPtr() };
+            void* ex = nullptr;
+            UvmObject* boxed = uvm_runtime_invoke((UvmMethod*)impl.m_UvmReflectionMethod->m_UvmMethod, m_Ptr, args, &ex);
+            if (ex != nullptr)
+                throw std::bit_cast<Exception>(ex);
+            return boxed != nullptr && *(bool*)((char*)boxed + sizeof(void*) * 2);
+        }
+        return impl.Wrap().Call<bool, Object, Object>(*this, obj);
     }
 
     Type Assembly::typeof()
     {
-        static Type s_Type = Type::GetType("mscorlib", "System", "RuntimeAssembly", true);
+        static Type s_Type = Type::GetType("mscorlib", "System.Reflection", "RuntimeAssembly", true);
         return s_Type;
     }
 
     Assembly Assembly::Load(const char* assemblyString)
     {
-        static Aoi::HashMap<const char*, UvmReflectionAssembly*> s_Cache;
+        if (assemblyString == nullptr || assemblyString[0] == '\0')
+            return null;
 
-        UvmReflectionAssembly*& cached = s_Cache.FindOrAdd(assemblyString);
+        static SRWLOCK s_Lock = SRWLOCK_INIT;
+        static Aoi::HashMap<size_t, UvmReflectionAssembly*> s_Cache;
 
-        if (cached == nullptr)
+        const size_t keyHash = Aoi::Hash(assemblyString);
+        ::AcquireSRWLockShared(&s_Lock);
+        if (UvmReflectionAssembly** existing = s_Cache.Get(keyHash); existing != nullptr && *existing != nullptr)
         {
-            using Func = void*(*)(void*, void*, MonoError*);
-            UvmMethod* loadMethod = uvm_class_get_method_from_name(uvm_assembly_get_class(), "load_with_partial_name", {});
-            Func s_ICall = (Func)uvm_lookup_internal_call(loadMethod);
-            if (s_ICall == nullptr)
-                return null;
+            Assembly res = std::bit_cast<Assembly>(*existing);
+            ::ReleaseSRWLockShared(&s_Lock);
+            return res;
+        }
+        ::ReleaseSRWLockShared(&s_Lock);
 
-            UvmString* str = uvm_string_new_len(assemblyString, (uint32_t)strlen(assemblyString));
-            void* result = nullptr;
+        UvmReflectionAssembly* loaded = nullptr;
 
+        if (UvmAssembly* found = uvm_assembly_find(assemblyString))
+            loaded = uvm_assembly_get_object(found);
+
+        if (loaded == nullptr)
+        {
             if (Aoi::Unity::IsMono())
             {
-                void* evidence = null;
-                MonoError err{};
-                result = s_ICall(&str, &evidence, &err);
+                using Func = void*(*)(void*, void*, MonoError*);
+                UvmMethod* loadMethod = uvm_class_get_method_from_name(uvm_assembly_get_class(), "load_with_partial_name", {});
+                Func s_ICall = loadMethod != nullptr ? (Func)uvm_lookup_internal_call(loadMethod) : nullptr;
+                if (s_ICall != nullptr)
+                {
+                    UvmString* str = uvm_string_new_len(assemblyString, (uint32_t)strlen(assemblyString));
+                    void* evidence = nullptr;
+                    MonoError err{};
+                    void* result = Aoi::Unity::g_ICallsReturnHandle
+                        ? s_ICall(&str, &evidence, &err)
+                        : s_ICall(str, evidence, &err);
+                    if (result != nullptr)
+                        loaded = Aoi::Unity::g_ICallsReturnHandle ? *(UvmReflectionAssembly**)result : (UvmReflectionAssembly*)result;
+                }
             }
             else
             {
-                result = s_ICall(str, nullptr, nullptr);
+                static MethodInfo s_LoadMethod = Type::GetType("mscorlib", "System.Reflection", "Assembly", true)
+                    .GetMethod("Load", "System.Reflection.Assembly(System.String)");
+                if (s_LoadMethod != null)
+                {
+                    Assembly asmObj = s_LoadMethod.Wrap().Call<Assembly>(String::New(assemblyString));
+                    loaded = std::bit_cast<UvmReflectionAssembly*>(asmObj);
+                }
             }
-
-            cached = Aoi::Unity::g_ICallsReturnHandle ? *(UvmReflectionAssembly**)result : (UvmReflectionAssembly*)result;
         }
 
-        return std::bit_cast<Assembly>(cached);
+        if (loaded != nullptr)
+        {
+            ::AcquireSRWLockExclusive(&s_Lock);
+            s_Cache.Insert(keyHash, loaded);
+            ::ReleaseSRWLockExclusive(&s_Lock);
+        }
+
+        return std::bit_cast<Assembly>(loaded);
     }
 
     Type Assembly::GetType(const char* namespaze, const char* name, bool assertOnError) const
@@ -161,25 +230,21 @@ namespace System
     Type Type::GetType(const char* assembly, const char* namespaze, const char* name, bool assertOnError)
     {
         UvmImage* img = nullptr;
-        if (Aoi::Unity::IsMono())
+        if (UvmAssembly* uvmAssembly = uvm_assembly_find(assembly))
+        {
+            img = uvm_assembly_get_image(uvmAssembly);
+        }
+        else if (Aoi::Unity::IsMono())
         {
             UvmReflectionAssembly* refAssembly = std::bit_cast<UvmReflectionAssembly*>(Assembly::Load(assembly));
-            if (refAssembly == null)
-            {
-                AOI_PANIC(!assertOnError, Aoi::Unity::g_Logger, L"Assembly %hs not found", assembly);
-                return null;
-            }
-            img = uvm_assembly_get_image(refAssembly->UvmAssembly);
+            if (refAssembly != nullptr)
+                img = uvm_assembly_get_image(refAssembly->UvmAssembly);
         }
-        else
+
+        if (img == nullptr)
         {
-            UvmAssembly* uvmAssembly = uvm_assembly_find(assembly);
-            if (uvmAssembly == nullptr)
-            {
-                AOI_PANIC(!assertOnError, Aoi::Unity::g_Logger, L"Assembly %hs not found", assembly);
-                return null;
-            }
-            img = uvm_assembly_get_image(uvmAssembly);
+            AOI_PANIC(!assertOnError, Aoi::Unity::g_Logger, L"Assembly %hs not found", assembly);
+            return null;
         }
 
         UvmClass* klass = uvm_class_from_name(img, namespaze, name);
@@ -197,19 +262,18 @@ namespace System
     {
         THROW_IF_NULL();
 
-        using Func = void*(*)(const void*, void*);
-        static Func s_ICall = (Func)uvm_lookup_internal_call(uvm_class_get_method_from_name(uvm_runtime_type_handle_get_class(), "GetAssembly", {}));
-
-        void* result;
-        if (Aoi::Unity::IsMono())
+        UvmClass* klass = uvm_class_from_system_type((UvmReflectionType*)m_Ptr);
+        if (klass != nullptr)
         {
-            MonoError err{};
-            result = s_ICall(&m_Ptr, &err);
+            if (UvmAssembly* asmPtr = uvm_image_get_assembly(uvm_class_get_image(klass)))
+            {
+                if (UvmReflectionAssembly* refAsm = uvm_assembly_get_object(asmPtr))
+                    return std::bit_cast<System::Assembly>(refAsm);
+            }
         }
-        else
-            result = s_ICall(m_Ptr, nullptr);
 
-        return Aoi::Unity::g_ICallsReturnHandle ? *(System::Assembly*)result : std::bit_cast<System::Assembly>(result);
+        static MethodInfo s_GetAsm = typeof().GetMethod("get_Assembly", nullptr, true);
+        return s_GetAsm.GetVirtualImpl(*this).Wrap().Call<System::Assembly>(*this);
     }
 
     const char* Type::Name() const
@@ -231,19 +295,23 @@ namespace System
     bool Type::IsInstanceOfType(Object o) const
     {
         THROW_IF_NULL();
+        if (o == null)
+            return false;
 
         UvmClass* to = uvm_class_from_system_type((UvmReflectionType*)m_Ptr);
         UvmClass* from = uvm_object_get_class(std::bit_cast<UvmObject*>(o));
-        return uvm_class_is_assignable_from(to, from);
+        return to != nullptr && from != nullptr && uvm_class_is_assignable_from(to, from);
     }
 
     bool Type::IsSubclassOf(Type type) const
     {
         THROW_IF_NULL();
+        if (type == null)
+            return false;
 
         UvmClass* klass1 = uvm_class_from_system_type((UvmReflectionType*)m_Ptr);
         UvmClass* klass2 = uvm_class_from_system_type(std::bit_cast<UvmReflectionType*>(type));
-        return uvm_class_is_subclass_of(klass1, klass2, false);
+        return klass1 != nullptr && klass2 != nullptr && uvm_class_is_subclass_of(klass1, klass2, false);
     }
 
     bool Type::IsValueType() const
@@ -345,12 +413,20 @@ namespace System
 
     bool String::operator==(const String& o) const
     {
-        return (m_UvmString == o.m_UvmString) || (o.m_UvmString != nullptr && m_UvmString != nullptr && m_UvmString->Length == o.m_UvmString->Length && wcsncmp(m_UvmString->Chars, o.m_UvmString->Chars, (size_t)m_UvmString->Length) == 0);
+        if (m_UvmString == o.m_UvmString)
+            return true;
+        if (m_UvmString == nullptr || o.m_UvmString == nullptr || m_UvmString->Length != o.m_UvmString->Length)
+            return false;
+        const size_t len = (size_t)m_UvmString->Length;
+        return len == 0 || wmemcmp(m_UvmString->Chars, o.m_UvmString->Chars, len) == 0;
     }
 
     bool String::operator==(Aoi::WStringView o) const
     {
-        return m_UvmString != nullptr && (m_UvmString->Length == (int)o.Length() && wcsncmp(m_UvmString->Chars, o.Data(), (size_t)m_UvmString->Length) == 0);
+        if (m_UvmString == nullptr || m_UvmString->Length != (int)o.Length())
+            return false;
+        const size_t len = o.Length();
+        return len == 0 || (o.Data() != nullptr && wmemcmp(m_UvmString->Chars, o.Data(), len) == 0);
     }
 
     String String::Concat(String s1, String s2)
@@ -383,6 +459,8 @@ namespace System
     bool String::Contains(const wchar_t* s) const
     {
         THROW_IF_NULL();
+        if (s == nullptr)
+            return false;
 
         return wcsstr(m_UvmString->Chars, s) != nullptr;
     }
@@ -471,7 +549,11 @@ namespace System
 
     Array<void> Array<void>::CreateInstance(Type elementType, size_t len)
     {
+        if (elementType == null)
+            ThrowHelper::ThrowNullRefException();
         UvmClass* klass = uvm_class_from_system_type(std::bit_cast<UvmReflectionType*>(elementType));
+        if (klass == nullptr)
+            ThrowHelper::ThrowNullRefException();
         return std::bit_cast<Array>(uvm_array_new(klass, len));
     }
 
@@ -481,10 +563,10 @@ namespace System
         return s_Type;
     }
 
-    Array<UInt32> Enum::GetValues(Type enumType)
+    Array<void> Enum::GetValues(Type enumType)
     {
         static auto s_Method = typeof().GetMethod("GetValues", "System.Array(System.Type)", true).Wrap();
-        return s_Method.Call<Array<UInt32>>(enumType);
+        return s_Method.Call<Array<void>>(enumType);
     }
 
     Array<String> Enum::GetNames(Type enumType)
@@ -621,14 +703,19 @@ namespace System
         THROW_IF_NULL();
 
         UvmField* uvmField = (UvmField*)m_UvmReflectionField->m_UvmField;
-        uint32_t offset = uvm_field_get_offset(uvmField);
+        if (!IsStatic() || IsLiteral())
+            return nullptr;
 
-        AOI_ASSERT(IsStatic());
-        AOI_ASSERT(!IsLiteral());
-        AOI_ASSERT(offset != (uint32_t)-1);
+        uint32_t offset = uvm_field_get_offset(uvmField);
+        if (offset == (uint32_t)-1)
+            return nullptr;
 
         UvmClass* klass = uvm_field_get_parent(uvmField);
-        return (char*)uvm_class_get_static_field_data(klass) + offset;
+        void* base = uvm_class_get_static_field_data(klass);
+        if (base == nullptr)
+            return nullptr;
+
+        return (char*)base + offset;
     }
 
     void FieldInfo::GetStaticValue(void* out) const
@@ -754,7 +841,9 @@ namespace System
         {
             System::FieldInfo field = request.Type->GetField(request.Name, true);
             AOI_ASSERT(field.IsLiteral());
-            field.GetStaticValue(request.Out);
+            uint64_t rawVal = 0;
+            field.GetStaticValue(&rawVal);
+            request.Out->Value = static_cast<uint32_t>(rawVal);
         }
     }
 
@@ -845,18 +934,6 @@ namespace System
 // Internal
 namespace System::Internal
 {
-    Aoi::Vector<void*> g_BoxesPool;
-
-    void* UvmMethodGetThunk(void* uvmMethod)
-    {
-        return uvm_method_get_unmanaged_thunk((UvmMethod*)uvmMethod);
-    }
-
-    void* UvmMethodGetAddress(void* uvmMethod)
-    {
-        return uvm_method_get_pointer((UvmMethod*)uvmMethod);
-    }
-
     void* Invoke(void* method, void* __this, void** args, void** ex)
     {
         return uvm_runtime_invoke((UvmMethod*)method, __this, args, ex);
@@ -867,25 +944,19 @@ namespace System::Internal
         uvm_gc_wbarrier_set_field(std::bit_cast<const UvmObject*>(__this), std::bit_cast<UvmObject**>(field), std::bit_cast<UvmObject*>(value));
     }
 
-    size_t CreateBoxPool(Type type)
+    void* BoxValue(Type type, const void* val)
     {
-        g_BoxesPool.Reserve(AOI_UNITY_BOX_POOL_SIZE * 25);
-        size_t poolOffset = g_BoxesPool.Size();
-
+        if (type == null || val == nullptr)
+            return nullptr;
         UvmClass* klass = uvm_class_from_system_type(std::bit_cast<UvmReflectionType*>(type));
-
-        for (size_t i = 0; i < AOI_UNITY_BOX_POOL_SIZE; ++i)
-        {
-            UvmObject* object = uvm_object_new(klass);
-            uvm_gchandle_new(object, true);
-            g_BoxesPool.PushBack(object);
-        }
-
-        return poolOffset;
+        return uvm_value_box(klass, const_cast<void*>(val));
     }
 
-    void* GetBoxedObject(size_t index)
+    void* BoxDefault(Type type)
     {
-        return g_BoxesPool[index];
+        if (type == null)
+            return nullptr;
+        UvmClass* klass = uvm_class_from_system_type(std::bit_cast<UvmReflectionType*>(type));
+        return uvm_object_new(klass);
     }
 }

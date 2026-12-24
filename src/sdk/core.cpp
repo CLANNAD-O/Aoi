@@ -44,11 +44,15 @@ namespace Aoi
 
     void* Alloc(Allocator& alloc, size_t size)
     {
+        if (size > kSizeMax - sizeof(AllocHeader))
+            return nullptr;
+
         void* ptr = malloc(size + sizeof(AllocHeader));
         if (!ptr) return nullptr;
 
-        alloc.TotalAllocated += size;
-        alloc.MaxAllocated = Max(alloc.MaxAllocated, alloc.TotalAllocated);
+        const size_t current = alloc.TotalAllocated.fetch_add(size, std::memory_order_relaxed) + size;
+        size_t prevMax = alloc.MaxAllocated.load(std::memory_order_relaxed);
+        while (current > prevMax && !alloc.MaxAllocated.compare_exchange_weak(prevMax, current, std::memory_order_relaxed)) {}
 
         AllocHeader* header = (AllocHeader*)ptr;
         header->Size = size;
@@ -65,7 +69,7 @@ namespace Aoi
         AOI_ASSERT(header->Magic == (size_t)&alloc);
 
         header->Magic = 0;
-        alloc.TotalAllocated -= header->Size;
+        alloc.TotalAllocated.fetch_sub(header->Size, std::memory_order_relaxed);
 
         free(header);
     }
@@ -112,6 +116,8 @@ namespace Aoi
 
             for (const IniFileEntry& entry : section->Entries)
             {
+                if (!entry.WriteFn)
+                    continue;
                 sb.Clear();
                 sb.AppendF("%s=", entry.Name);
                 entry.WriteFn(entry.Data, sb);
@@ -138,12 +144,14 @@ namespace Aoi
 
         Vector<char> buffer; 
         buffer.Resize((size_t)size + 1);
-        DWORD read;
-        ::ReadFile(hFile, buffer.Data(), size, &read, NULL);
+        DWORD read = 0;
+        const BOOL ok = ::ReadFile(hFile, buffer.Data(), size, &read, NULL);
         ::CloseHandle(hFile);
-        buffer[size] = '\0';
+        if (!ok || read == 0)
+            return;
+        buffer[read] = '\0';
 
-        const char* fileEnd = &buffer[size];
+        const char* fileEnd = &buffer[read];
         char* line = buffer.begin();
 
         IniFileSection* activeSection = nullptr;
@@ -332,25 +340,12 @@ namespace Aoi
         ::ReleaseSRWLockExclusive(GetLogLock(logFile));
     }
 
-    void SetLogConsoleEnabled(LogFile& logFile, bool enabled)
+    static void CloseOwnedConsoleLocked(LogFile& logFile)
     {
-        bool shouldFreeConsole = false;
-
-        ::AcquireSRWLockExclusive(GetLogLock(logFile));
-        if (enabled)
+        logFile.hConsole = 0;
+        if (logFile.OwnsConsole)
         {
-            OpenLogConsoleLocked(logFile);
-        }
-        else if (logFile.hConsole != 0 || logFile.OwnsConsole)
-        {
-            logFile.hConsole = 0;
-            shouldFreeConsole = logFile.OwnsConsole;
             logFile.OwnsConsole = false;
-        }
-        ::ReleaseSRWLockExclusive(GetLogLock(logFile));
-
-        if (shouldFreeConsole)
-        {
             FILE* tmp;
             freopen_s(&tmp, "NUL", "w", stdout);
             freopen_s(&tmp, "NUL", "w", stderr);
@@ -359,10 +354,18 @@ namespace Aoi
         }
     }
 
+    void SetLogConsoleEnabled(LogFile& logFile, bool enabled)
+    {
+        ::AcquireSRWLockExclusive(GetLogLock(logFile));
+        if (enabled)
+            OpenLogConsoleLocked(logFile);
+        else if (logFile.hConsole != 0 || logFile.OwnsConsole)
+            CloseOwnedConsoleLocked(logFile);
+        ::ReleaseSRWLockExclusive(GetLogLock(logFile));
+    }
+
     void CloseLogFile(LogFile& logFile)
     {
-        bool shouldFreeConsole = false;
-
         ::AcquireSRWLockExclusive(GetLogLock(logFile));
 
         HANDLE hFile = (HANDLE)logFile.hFile;
@@ -373,23 +376,9 @@ namespace Aoi
             logFile.hFile = 0;
         }
 
-        logFile.hConsole = 0;
-        if (logFile.OwnsConsole)
-        {
-            shouldFreeConsole = true;
-            logFile.OwnsConsole = false;
-        }
+        CloseOwnedConsoleLocked(logFile);
 
         ::ReleaseSRWLockExclusive(GetLogLock(logFile));
-
-        if (shouldFreeConsole)
-        {
-            FILE* tmp;
-            freopen_s(&tmp, "NUL", "w", stdout);
-            freopen_s(&tmp, "NUL", "w", stderr);
-            freopen_s(&tmp, "NUL", "r", stdin);
-            ::FreeConsole();
-        }
     }
 
     static void LogV(LogFile& logFile, const char16* tag, WORD textCol, const char16* fmt, va_list args)

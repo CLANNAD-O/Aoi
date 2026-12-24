@@ -44,7 +44,11 @@ namespace Aoi::Menu
                         {
                             const Lang lang = static_cast<Lang>(i);
                             if (Selectable(AOI_LINE + i, s_Languages[i], settings.Language == lang, { .MinW = w }))
+                            {
                                 App::SetLanguage(lang);
+                                App::SaveConfig();
+                                ClosePopup(dropListId);
+                            }
                         }
                         EndDropList();
                     }

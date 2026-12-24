@@ -91,6 +91,7 @@ namespace Aoi::Menu
         constexpr size_t WINDOW_ID = Aoi::Hash("MainWindow");
         const Aoi::Vector2 windowSize = Aoi::Gui::Scale(Theme::WindowSize);
 
+        const Aoi::Vector2 viewportSize = Aoi::Gui::GetViewportSize();
         const Aoi::Vector2 viewportCenter = Aoi::Gui::GetViewportCenter();
         Aoi::Vector2& posOffset = Aoi::Gui::GetState<Aoi::Vector2>(WINDOW_ID);
 
@@ -101,6 +102,22 @@ namespace Aoi::Menu
         Aoi::Gui::Interact(WINDOW_ID, windowBounds);
         if (Aoi::Gui::IsItemActive(WINDOW_ID))
             posOffset += Aoi::Gui::GetMouseDeltaPos();
+
+        // Keep at least a grab margin inside the viewport after dragging or resolution shrinks.
+        if (viewportSize.X > 0.f && viewportSize.Y > 0.f)
+        {
+            const float margin = 60_px;
+            const Aoi::Vector2 minCenter = { -windowSize.X * 0.5f + margin, -windowSize.Y * 0.5f + margin };
+            const Aoi::Vector2 maxCenter = { viewportSize.X + windowSize.X * 0.5f - margin, viewportSize.Y + windowSize.Y * 0.5f - margin };
+            const Aoi::Vector2 clampedCenter =
+            {
+                Aoi::Clamp(viewportCenter.X + posOffset.X, minCenter.X, Aoi::Max(minCenter.X, maxCenter.X)),
+                Aoi::Clamp(viewportCenter.Y + posOffset.Y, minCenter.Y, Aoi::Max(minCenter.Y, maxCenter.Y))
+            };
+            posOffset = clampedCenter - viewportCenter;
+            windowBounds.Min = viewportCenter - windowSize / 2.f + posOffset;
+            windowBounds.Max = windowBounds.Min + windowSize;
+        }
 
         Aoi::Gui::SetCursorPos(windowBounds.Min);
         Aoi::Gui::BeginContainer(WINDOW_ID, {.W = windowSize.X, .H = windowSize.Y, .Clip = true});
@@ -882,25 +899,32 @@ namespace Aoi::Menu
 
         if (Overlay::KeyListenerId() == id)
         {
-            auto& keys = Aoi::Gui::GetJustPressedKeys();
-            if (keys.Size() > 0)
+            if (Aoi::Gui::IsLmbJustPressed() && !bounds.Contains(Aoi::Gui::GetMousePos()))
             {
-                Aoi::uint8 pressedKey = keys.Last();
-                if (pressedKey == VK_ESCAPE)
-                {
-                    if (allowUnbind)
-                    {
-                        changed = key != 0;
-                        key = 0;
-                    }
-                }
-                else if (allowUnbind || pressedKey >= 0x08)
-                {
-                    changed = key != pressedKey;
-                    key = pressedKey;
-                }
-
                 Overlay::KeyListenerId() = 0;
+            }
+            else
+            {
+                auto& keys = Aoi::Gui::GetJustPressedKeys();
+                if (keys.Size() > 0)
+                {
+                    Aoi::uint8 pressedKey = keys.Last();
+                    if (pressedKey == VK_ESCAPE)
+                    {
+                        if (allowUnbind)
+                        {
+                            changed = key != 0;
+                            key = 0;
+                        }
+                    }
+                    else if (allowUnbind || pressedKey >= 0x08)
+                    {
+                        changed = key != pressedKey;
+                        key = pressedKey;
+                    }
+
+                    Overlay::KeyListenerId() = 0;
+                }
             }
         }
 

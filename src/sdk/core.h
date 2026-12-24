@@ -126,7 +126,7 @@ namespace Aoi
         constexpr float         GetHeight() const                   { return Max.Y - Min.Y; }
 
         constexpr bool          Contains(const Vector2& p) const    { return p.X >= Min.X && p.Y >= Min.Y && p.X < Max.X && p.Y < Max.Y; }
-        constexpr bool          Contains(const Rect& r) const       { return Contains(r.Min) && Contains(r.Max); }
+        constexpr bool          Contains(const Rect& r) const       { return r.Min.X >= Min.X && r.Min.Y >= Min.Y && r.Max.X <= Max.X && r.Max.Y <= Max.Y; }
         constexpr bool          Intersects(const Rect& r) const     { return r.Min.X < Max.X && r.Min.Y < Max.Y && r.Max.X > Min.X && r.Max.Y > Min.Y; }
         constexpr void          ClipWith(const Rect& o)             { Min = Aoi::Max(o.Min, Min); Max = Aoi::Min(o.Max, Max); }
         constexpr Rect          Intersect(const Rect& o) const      { return Rect(Aoi::Max(o.Min, Min), Aoi::Min(o.Max, Max)); }
@@ -254,7 +254,7 @@ namespace Aoi
 
         constexpr const T*          Data() const                                    { return m_Str; }
 
-        constexpr StringViewImpl    Substr(size_t pos, size_t n = kSizeMax) const   { AOI_ASSERT(pos <= m_Len); return StringViewImpl(m_Str + pos, Min(n, m_Len - pos)); }
+        constexpr StringViewImpl    Substr(size_t pos, size_t n = kSizeMax) const   { AOI_ASSERT(pos <= m_Len); pos = Min(pos, m_Len); return StringViewImpl(m_Str + pos, Min(n, m_Len - pos)); }
         constexpr bool              Equals(const StringViewImpl& other) const       { return Compare(other) == 0; }
         constexpr bool              EndsWith(const StringViewImpl& suf) const       { if (m_Len < suf.m_Len) return false; for (size_t i = 0; i < suf.m_Len; ++i) if (m_Str[m_Len - suf.m_Len + i] != suf.m_Str[i]) return false; return true; }
         constexpr bool              StartsWith(const StringViewImpl& suf) const     { if (m_Len < suf.m_Len) return false; for (size_t i = 0; i < suf.m_Len; ++i) if (m_Str[i] != suf.m_Str[i]) return false; return true; }
@@ -295,8 +295,8 @@ namespace Aoi
         Allocator(const char* name) : Name(name) {}
 
         const char*                                 Name = "Unnamed";
-        size_t                                      TotalAllocated = 0;
-        size_t                                      MaxAllocated = 0;
+        std::atomic<size_t>                         TotalAllocated{ 0 };
+        std::atomic<size_t>                         MaxAllocated{ 0 };
     };
 
     extern Allocator g_GlobalAlloc;
@@ -348,7 +348,7 @@ namespace Aoi
         size_t hash = kFnvOffset;
         for (size_t i = 0; i < sv.Length(); ++i) 
         {
-            hash ^= static_cast<size_t>(sv[i]);
+            hash ^= static_cast<size_t>(static_cast<std::make_unsigned_t<T>>(sv[i]));
             hash *= kFnvPrime;
         }
         return hash;
@@ -397,7 +397,7 @@ namespace Aoi
     {
         constexpr               Array() = default;
         constexpr               Array(const T& val) { for (size_t i = 0; i < N; ++i) m_Data[i] = val; }
-        constexpr               Array(std::initializer_list<T> list) { AOI_ASSERT(list.size() <= N); size_t i = 0; for (const auto& item : list) m_Data[i++] = item; for (; i < N; ++i) m_Data[i] = T{}; }
+        constexpr               Array(std::initializer_list<T> list) { AOI_ASSERT(list.size() <= N); size_t i = 0; for (const auto& item : list) { if (i >= N) break; m_Data[i++] = item; } for (; i < N; ++i) m_Data[i] = T{}; }
 
         constexpr size_t        Size() const { return N; }
 
@@ -424,7 +424,7 @@ namespace Aoi
         Vector(Vector<T>&& src)                                     { m_Alloc = src.m_Alloc; operator=(std::move(src)); }
         ~Vector()                                                   { ClearFree(); }
 
-        Vector<T>&          operator=(const Vector<T>& src)         { if (&src == this) return *this; ClearFree(); Resize(src.m_Size); if (src.m_Data) memcpy(m_Data, src.m_Data, m_Size * sizeof(T)); return *this; }
+        Vector<T>&          operator=(const Vector<T>& src)         { if (&src == this) return *this; ClearFree(); Resize(src.m_Size); if (m_Size > 0 && src.m_Data) memcpy(m_Data, src.m_Data, m_Size * sizeof(T)); return *this; }
         Vector<T>&          operator=(Vector<T>&& src)              { if (&src == this) return *this; ClearFree(); m_Alloc = src.m_Alloc; m_Data = src.m_Data; m_Size = src.m_Size; m_Capacity = src.m_Capacity; src.m_Data = nullptr; src.m_Capacity = src.m_Size = 0; return *this; }
 
         void                Clear()                                 { m_Size = 0; }
@@ -460,7 +460,7 @@ namespace Aoi
         T*                  Erase(size_t off);
         T*                  Erase(const T* it, const T* itLast);    
 
-        void                PushBack(const T& v)                    { EnsureCapacity(m_Size + 1); m_Data[m_Size++] = v; }
+        void                PushBack(const T& v)                    { const T copy = v; EnsureCapacity(m_Size + 1); m_Data[m_Size++] = copy; }
         void                PopBack()                               { AOI_ASSERT(m_Size > 0); m_Size--; }
         void                PushFront(const T& v)                   { if (m_Size == 0) PushBack(v); else Insert(m_Data, v); }
 
@@ -496,8 +496,8 @@ namespace Aoi
         size_t              Length() const                          { size_t sz = m_Data.Size(); return sz > 0 ? sz - 1 : 0; }
         size_t              Size() const                            { return Length(); }
 
-        wchar_t&            First()                                 { return m_Data.First(); }
-        wchar_t&            Last()                                  { return m_Data.Last(); }
+        wchar_t&            First()                                 { AOI_ASSERT(Length() > 0); return m_Data[0]; }
+        wchar_t&            Last()                                  { AOI_ASSERT(Length() > 0); return m_Data[Length() - 1]; }
 
         void                Clear()                                 { m_Data.Clear(); }
         void                ClearFree()                             { m_Data.ClearFree(); }
@@ -544,7 +544,7 @@ namespace Aoi
 
     private:
         int                 VPrintf(char* buf, size_t bufSize, const char* fmt, va_list args)       { return vsnprintf(buf, bufSize, fmt, args); }
-        int                 VPrintf(wchar_t* buf, size_t bufSize, const wchar_t* fmt, va_list args) { return vswprintf(buf, bufSize, fmt, args); }
+        int                 VPrintf(wchar_t* buf, size_t bufSize, const wchar_t* fmt, va_list args) { return _vsnwprintf_s(buf, bufSize, _TRUNCATE, fmt, args); }
 
         T                   m_Data[MaxLength + 1]{};
         size_t              m_Length = 0;
@@ -646,8 +646,8 @@ namespace Aoi
 
         void                Reserve(size_t cap)                             { if (cap > m_Entries.Size()) Grow(cap); }
 
-        void                Clear()                                         { for (auto& e : m_Entries) e.State = SlotState::Empty; m_Count = 0; }
-        void                ClearFree()                                     { m_Entries.ClearFree(); m_Count = 0; }
+        void                Clear()                                         { for (auto& e : m_Entries) e.State = SlotState::Empty; m_Count = 0; m_UsedSlots = 0; }
+        void                ClearFree()                                     { m_Entries.ClearFree(); m_Count = 0; m_UsedSlots = 0; }
         size_t              Size()      const                               { return m_Count; }
 
     private:
@@ -658,60 +658,8 @@ namespace Aoi
 
         Vector<Entry>       m_Entries;
         size_t              m_Count = 0;
+        size_t              m_UsedSlots = 0;
     };
-
-    template <TriCo T>
-    class TripleBuffer 
-    {
-    public:
-        TripleBuffer(size_t capacity);
-
-        Vector<T>&          GetBack() { return m_Buffers[m_BackIndex]; }
-        Vector<T>&          GetFront();
-        void                RefreshSpare();
-
-    private:
-
-        struct SpareInfo 
-        {
-            int     Index;
-            bool    IsFresh;
-        };
-
-        Vector<T>               m_Buffers[3];
-        std::atomic<SpareInfo>  m_Spare;
-        int                     m_FrontIndex;
-        int                     m_BackIndex;
-    };
-
-    template <TriCo T>
-    TripleBuffer<T>::TripleBuffer(size_t capacity) :  m_Buffers(), m_Spare(SpareInfo(1, false)), m_FrontIndex(0), m_BackIndex(2)
-    { 
-        m_Buffers[0].Reserve(capacity);
-        m_Buffers[1].Reserve(capacity);
-        m_Buffers[2].Reserve(capacity);
-    }
-
-    template <TriCo T>
-    Vector<T>& TripleBuffer<T>::GetFront()
-    {
-        SpareInfo spare = m_Spare.load(std::memory_order_relaxed);
-        if (spare.IsFresh) 
-        {
-            SpareInfo newInfo{m_FrontIndex, false};
-            SpareInfo prevInfo = m_Spare.exchange(newInfo, std::memory_order_acq_rel);
-            m_FrontIndex = prevInfo.Index;
-        }
-        return m_Buffers[m_FrontIndex];
-    }
-
-    template <TriCo T>
-    void TripleBuffer<T>::RefreshSpare() 
-    { 
-        SpareInfo newInfo{m_BackIndex, true}; 
-        SpareInfo prevInfo = m_Spare.exchange(newInfo, std::memory_order_acq_rel); 
-        m_BackIndex = prevInfo.Index;
-    }
 
     //=============================================================================
     // [SECTION] INI FILE
@@ -814,27 +762,20 @@ namespace Aoi
     T* Vector<T>::Insert(const T* it, const T& v)     
     { 
         const size_t off = it - m_Data;
-        AOI_ASSERT(off >= 0 && off <= m_Size);
-
-        EnsureCapacity(m_Size + 1);
-        if (off < m_Size)
-            memmove(m_Data + off + 1, m_Data + off, (m_Size - off) * sizeof(T));
-
-        memcpy(&m_Data[off], &v, sizeof(v));
-        m_Size++;
-        return m_Data + off;
+        return Insert(off, v);
     }
 
     template <TriCo T>
     T* Vector<T>::Insert(size_t off, const T& v) 
     { 
         AOI_ASSERT(off <= m_Size);
+        const T copy = v;
 
         EnsureCapacity(m_Size + 1);
         if (off < m_Size)
             memmove(m_Data + off + 1, m_Data + off, (m_Size - off) * sizeof(T));
 
-        memcpy(&m_Data[off], &v, sizeof(v));
+        memcpy(&m_Data[off], &copy, sizeof(copy));
         m_Size++;
         return m_Data + off;
     }
@@ -880,12 +821,21 @@ namespace Aoi
             va_start(args, fmt);
 
             int written = this->VPrintf(m_Data + m_Length, MaxLength - m_Length + 1, fmt, args);
-            AOI_ASSERT(written >= 0);
 
             va_end(args);
 
-            if (written > 0)
+            if (written >= 0)
+            {
                 m_Length = Min(m_Length + (size_t)written, MaxLength);
+            }
+            else
+            {
+                // Truncated (e.g. _vsnwprintf_s with _TRUNCATE)
+                m_Data[MaxLength] = 0;
+                while (m_Length < MaxLength && m_Data[m_Length] != 0)
+                    ++m_Length;
+            }
+            m_Data[m_Length] = 0;
         }
     }
 
@@ -992,9 +942,11 @@ namespace Aoi
     template <TriCo K, TriCo V>
     V& HashMap<K,V>::FindOrAdd(const K& key) 
     {
-        if (m_Count * 10 >= m_Entries.Size() * 7)
+        if (m_UsedSlots * 10 >= m_Entries.Size() * 7)
         {
-            Grow();
+            const size_t cap = m_Entries.Size();
+            const size_t targetCap = (m_Count * 10 >= cap * 5) ? (cap * 2) : cap;
+            Grow(targetCap);
         }
 
         const size_t cap = m_Entries.Size();
@@ -1020,13 +972,16 @@ namespace Aoi
             idx = (idx + 1) & mask;
         }
 
-        const size_t targetIdx = (firstDeleted != size_t(-1)) ? firstDeleted : idx;
+        const bool reusedDeleted = (firstDeleted != size_t(-1));
+        const size_t targetIdx = reusedDeleted ? firstDeleted : idx;
         auto& entry = m_Entries[targetIdx];
 
         entry.Key = key;
         entry.State = SlotState::Occupied;
         entry.Value = V{};
         m_Count++;
+        if (!reusedDeleted)
+            m_UsedSlots++;
 
         return entry.Value;
     }
@@ -1034,10 +989,9 @@ namespace Aoi
     template <TriCo K, TriCo V>
     bool HashMap<K, V>::Erase(const K& key)
     {
-        V* val = Get(key);
-        if (val)
+        Entry* entry = GetEntry(key);
+        if (entry != nullptr)
         {
-            Entry* entry = (Entry*)((uint8_t*)(val) - offsetof(Entry, Value));
             entry->State = SlotState::Deleted;
             m_Count--;
             return true;
@@ -1054,8 +1008,6 @@ namespace Aoi
         const size_t mask = cap - 1;
         size_t idx = Hash(key) & mask;
 
-        // В линейном пробировании Empty — это сигнал остановки.
-        // Если таблица не забита на 100%, мы всегда упремся в Empty либо найдем ключ.
         while (m_Entries[idx].State != SlotState::Empty)
         {
             if (m_Entries[idx].State == SlotState::Occupied && m_Entries[idx].Key == key)
@@ -1071,7 +1023,7 @@ namespace Aoi
     inline size_t NextPowerOfTwo(size_t n) 
     {
         if (n <= 16) return 16;
-        return std::bit_ceil(n); // Округляет вверх до ближайшей степени 2
+        return std::bit_ceil(n);
     }
 
     template <TriCo K, TriCo V>
@@ -1079,31 +1031,30 @@ namespace Aoi
     {
         size_t oldCap = m_Entries.Size();
 
-        // Гарантируем степень двойки
         newCap = NextPowerOfTwo(newCap > 0 ? newCap : oldCap * 2);
-        size_t mask = newCap - 1; // Например: 16 - 1 = 15 (в битах: 00001111)
+        size_t mask = newCap - 1;
 
         Vector<Entry> oldEntries = std::move(m_Entries); 
         m_Entries.Resize(newCap);
         m_Count = 0;
+        m_UsedSlots = 0;
 
-        // Инициализация новых слотов
         for (size_t i = 0; i < newCap; ++i)
             m_Entries[i].State = SlotState::Empty;
 
-        // Рехеширование
         for (size_t i = 0; i < oldCap; ++i) 
         {
             if (oldEntries[i].State == SlotState::Occupied) 
             {
                 size_t hash = Hash(oldEntries[i].Key);
-                size_t idx = hash & mask; // Мгновенная замена %
+                size_t idx = hash & mask;
 
                 while (m_Entries[idx].State != SlotState::Empty) 
-                    idx = (idx + 1) & mask; // Мгновенная замена %
+                    idx = (idx + 1) & mask;
 
                 m_Entries[idx] = std::move(oldEntries[i]);
                 m_Count++;
+                m_UsedSlots++;
             }
         }
     }

@@ -11,23 +11,31 @@ static bool GetInternalCallsReturnHandles()
 {
     if (Aoi::Unity::IsMono())
     {
-        UvmMethod* method = uvm_class_get_method_from_name(uvm_appdomain_get_class(), "getRootDomain", {});
-        AOI_ASSERT(method != nullptr);
+        UvmClass* appDomainClass = uvm_appdomain_get_class();
+        if (appDomainClass == nullptr)
+            return false;
+
+        UvmMethod* method = uvm_class_get_method_from_name(appDomainClass, "getRootDomain", {});
+        if (method == nullptr)
+            return false;
 
         using Func = void*(*)(MonoError*);
         Func icall = (Func)uvm_lookup_internal_call(method);
-        AOI_ASSERT(icall != nullptr);
-
-        MonoError err{};
-        UvmAppDomain* variant1 = (UvmAppDomain*)icall(&err);
-        UvmAppDomain** variant2 = (UvmAppDomain**)variant1;
-
-        UvmDomain* domain = uvm_get_root_domain();
-        if (variant1->UvmDomain == domain)
+        if (icall == nullptr)
             return false;
 
-        AOI_ASSERT((*variant2)->UvmDomain == domain);
-        return true;
+        MonoError err{};
+        void* raw = icall(&err);
+        if (raw == nullptr)
+            return false;
+
+        // Safe offset-0 vtable check (avoids reading past a 1-slot Mono HandleStack entry).
+        UvmVTable* expectedVtable = uvm_class_vtable(uvm_get_root_domain(), appDomainClass);
+        if (*(void**)raw == (void*)expectedVtable)
+            return false;
+
+        void* deref = *(void**)raw;
+        return deref != nullptr && *(void**)deref == (void*)expectedVtable;
     }
     else
     {
@@ -47,16 +55,18 @@ namespace Aoi::Unity
 
     void Initialize(LogFile* logFile)
     {
-        AOI_ASSERT(GetUvmHandle() != 0 && "Not a unity game");
         g_Logger = logFile;
+        AOI_PANIC(GetUvmHandle() != 0, g_Logger, L"Unity runtime module not found");
 
         if (logFile != nullptr)
             Aoi::LogDebug(*logFile, L"Initializing predefined data...");
 
-        UvmThread* thread = uvm_thread_attach(uvm_get_root_domain());
+        const bool alreadyAttached = (uvm_thread_current() != nullptr);
+        UvmThread* thread = alreadyAttached ? nullptr : uvm_thread_attach(uvm_get_root_domain());
         g_ICallsReturnHandle = GetInternalCallsReturnHandles();
         System::HandleMetadataRequests();
-        uvm_thread_detach(thread);
+        if (thread != nullptr)
+            uvm_thread_detach(thread);
     }
 
     static std::atomic<Handle> s_UvmHandle{ 0 };
@@ -129,12 +139,15 @@ namespace Aoi::Unity
 
     Handle AttachThread()
     {
+        if (uvm_thread_current() != nullptr)
+            return 0;
         return (Handle)uvm_thread_attach(uvm_get_root_domain());
     }
 
     void DetachThread(Handle hThread)
     {
-        uvm_thread_detach((UvmThread*)hThread);
+        if (hThread != 0)
+            uvm_thread_detach((UvmThread*)hThread);
     }
 }
 
@@ -166,20 +179,6 @@ void uvm_assembly_foreach(void(*func)(void*,void*), void* data)
     }
 }
 
-const char* uvm_domain_get_friendly_name(UvmDomain* domain)
-{
-    if (Aoi::Unity::IsMono())
-    {
-        static const char*(*s_ApiProc)(UvmDomain*) = (decltype(s_ApiProc))GetUvmProc("mono_domain_get_friendly_name");
-        return s_ApiProc(domain);
-    }
-    else
-    {
-        AOI_ASSERT(false);
-        return nullptr;
-    }
-}
-
 const char* uvm_image_get_name(UvmImage* image)
 {
     if (Aoi::Unity::IsMono())
@@ -205,6 +204,52 @@ UvmImage* uvm_assembly_get_image(UvmAssembly* assembly)
     {
         static UvmImage*(*s_ApiProc)(UvmAssembly*) = (decltype(s_ApiProc))GetUvmProc("il2cpp_assembly_get_image");
         return s_ApiProc(assembly);
+    }
+}
+
+UvmAssembly* uvm_image_get_assembly(UvmImage* image)
+{
+    if (image == nullptr)
+        return nullptr;
+
+    if (Aoi::Unity::IsMono())
+    {
+        static UvmAssembly* (*s_ApiProc)(UvmImage*) = (decltype(s_ApiProc))GetUvmProc("mono_image_get_assembly");
+        return s_ApiProc(image);
+    }
+    else
+    {
+        // IL2CPP has no standard il2cpp_image_get_assembly export; resolve by scanning the domain's assemblies.
+        size_t count = 0;
+        UvmAssembly** assemblies = uvm_domain_get_assemblies(uvm_domain_get(), &count);
+        if (assemblies == nullptr)
+            return nullptr;
+
+        for (size_t i = 0; i < count; ++i)
+        {
+            if (assemblies[i] != nullptr && uvm_assembly_get_image(assemblies[i]) == image)
+                return assemblies[i];
+        }
+        return nullptr;
+    }
+}
+
+UvmReflectionAssembly* uvm_assembly_get_object(UvmAssembly* assembly)
+{
+    if (assembly == nullptr)
+        return nullptr;
+
+    if (Aoi::Unity::IsMono())
+    {
+        static UvmReflectionAssembly* (*s_ApiProc)(UvmDomain*, UvmAssembly*) =
+            (decltype(s_ApiProc))GetUvmProc("mono_assembly_get_object");
+        return s_ApiProc(uvm_domain_get(), assembly);
+    }
+    else
+    {
+        static UvmReflectionAssembly* (*s_ApiProc)(UvmAssembly*) =
+            (decltype(s_ApiProc))::GetProcAddress((HMODULE)Aoi::Unity::GetUvmHandle(), "il2cpp_assembly_get_object");
+        return s_ApiProc != nullptr ? s_ApiProc(assembly) : nullptr;
     }
 }
 
@@ -301,8 +346,8 @@ UvmDomain* uvm_get_root_domain()
 {
     if (Aoi::Unity::IsMono())
     {
-        static UvmDomain* s_Domain = ((UvmDomain*(*)())GetUvmProc("mono_get_root_domain"))();
-        return s_Domain;
+        static UvmDomain*(*s_ApiProc)() = (decltype(s_ApiProc))GetUvmProc("mono_get_root_domain");
+        return s_ApiProc();
     }
     else
     {
@@ -315,13 +360,54 @@ UvmDomain* uvm_domain_get()
 {
     if (Aoi::Unity::IsMono())
     {
-        static UvmDomain* s_Domain = ((UvmDomain*(*)())GetUvmProc("mono_domain_get"))();
-        return s_Domain;
+        static UvmDomain*(*s_ApiProc)() = (decltype(s_ApiProc))GetUvmProc("mono_domain_get");
+        UvmDomain* domain = s_ApiProc();
+        return domain != nullptr ? domain : uvm_get_root_domain();
     }
     else
     {
         static UvmDomain*(*s_ApiProc)() = (decltype(s_ApiProc))GetUvmProc("il2cpp_domain_get");
         return s_ApiProc();
+    }
+}
+
+UvmThread* uvm_thread_current()
+{
+    if (Aoi::Unity::IsMono())
+    {
+        static UvmThread*(*s_ApiProc)() = (decltype(s_ApiProc))::GetProcAddress((HMODULE)Aoi::Unity::GetUvmHandle(), "mono_thread_current");
+        return s_ApiProc != nullptr ? s_ApiProc() : nullptr;
+    }
+    else
+    {
+        static UvmThread*(*s_ApiProc)() = (decltype(s_ApiProc))::GetProcAddress((HMODULE)Aoi::Unity::GetUvmHandle(), "il2cpp_thread_current");
+        return s_ApiProc != nullptr ? s_ApiProc() : nullptr;
+    }
+}
+
+void uvm_free(void* ptr)
+{
+    if (ptr == nullptr)
+        return;
+
+    if (Aoi::Unity::IsMono())
+    {
+        static void(*s_ApiProc)(void*) = []() -> void(*)(void*)
+        {
+            HMODULE mod = (HMODULE)Aoi::Unity::GetUvmHandle();
+            void* fn = ::GetProcAddress(mod, "mono_free");
+            if (fn == nullptr)
+                fn = ::GetProcAddress(mod, "g_free");
+            return reinterpret_cast<void(*)(void*)>(fn);
+        }();
+        if (s_ApiProc != nullptr)
+            s_ApiProc(ptr);
+    }
+    else
+    {
+        static void(*s_ApiProc)(void*) = (decltype(s_ApiProc))::GetProcAddress((HMODULE)Aoi::Unity::GetUvmHandle(), "il2cpp_free");
+        if (s_ApiProc != nullptr)
+            s_ApiProc(ptr);
     }
 }
 
@@ -369,6 +455,9 @@ const char* uvm_method_get_name(UvmMethod* method)
 
 UvmClass* uvm_class_from_name(UvmImage* image, const char* namespaze, const char* name)
 {
+    if (image == nullptr || name == nullptr)
+        return nullptr;
+
     if (Aoi::Unity::IsMono())
     {
         static UvmClass*(*s_ApiProc)(UvmImage*, const char*, const char*) = (decltype(s_ApiProc))GetUvmProc("mono_class_from_name");
@@ -377,7 +466,45 @@ UvmClass* uvm_class_from_name(UvmImage* image, const char* namespaze, const char
     else
     {
         static UvmClass*(*s_ApiProc)(UvmImage*, const char*, const char*) = (decltype(s_ApiProc))GetUvmProc("il2cpp_class_from_name");
-        return s_ApiProc(image, namespaze, name);
+        const char* slash = strchr(name, '/');
+        if (slash == nullptr)
+            return s_ApiProc(image, namespaze, name);
+
+        Aoi::StringBuilder<256> outerName;
+        outerName.Append(Aoi::StringView(name, (size_t)(slash - name)));
+        UvmClass* current = s_ApiProc(image, namespaze, outerName.CStr());
+        if (current == nullptr)
+            return nullptr;
+
+        static UvmClass*(*s_GetNested)(UvmClass*, void**) = (decltype(s_GetNested))::GetProcAddress(
+            (HMODULE)Aoi::Unity::GetUvmHandle(), "il2cpp_class_get_nested_types");
+        if (s_GetNested == nullptr)
+            return nullptr;
+
+        const char* segStart = slash + 1;
+        while (*segStart != '\0' && current != nullptr)
+        {
+            const char* nextSlash = strchr(segStart, '/');
+            const size_t segLen = nextSlash != nullptr ? (size_t)(nextSlash - segStart) : strlen(segStart);
+            const Aoi::StringView targetSeg(segStart, segLen);
+
+            void* iter = nullptr;
+            UvmClass* found = nullptr;
+            while (UvmClass* nested = s_GetNested(current, &iter))
+            {
+                const char* nestedName = uvm_class_get_name(nested);
+                if (nestedName != nullptr && targetSeg == nestedName)
+                {
+                    found = nested;
+                    break;
+                }
+            }
+            current = found;
+            if (nextSlash == nullptr)
+                break;
+            segStart = nextSlash + 1;
+        }
+        return current;
     }
 }
 
@@ -411,27 +538,40 @@ UvmClass* uvm_object_get_class(UvmObject* obj)
 
 UvmReflectionType* uvm_type_get_object(UvmType* type)
 {
+    if (type == nullptr)
+        return nullptr;
+
+    static SRWLOCK s_Lock = SRWLOCK_INIT;
     static Aoi::HashMap<UvmType*, UvmReflectionType*> s_Cache;
 
+    ::AcquireSRWLockShared(&s_Lock);
+    if (UvmReflectionType** existing = s_Cache.Get(type); existing != nullptr && *existing != nullptr)
+    {
+        UvmReflectionType* result = *existing;
+        ::ReleaseSRWLockShared(&s_Lock);
+        return result;
+    }
+    ::ReleaseSRWLockShared(&s_Lock);
+
+    UvmReflectionType* resolved = nullptr;
     if (Aoi::Unity::IsMono())
     {
-        static UvmReflectionType*(*s_ApiProc)(UvmDomain*,UvmType*) = (decltype(s_ApiProc))GetUvmProc("mono_type_get_object");
-
-        UvmReflectionType*& ref = s_Cache.FindOrAdd(type);
-        if (ref == nullptr)
-            ref = s_ApiProc(uvm_domain_get(), type);
-        return ref;
+        static UvmReflectionType*(*s_ApiProc)(UvmDomain*, UvmType*) = (decltype(s_ApiProc))GetUvmProc("mono_type_get_object");
+        resolved = s_ApiProc(uvm_domain_get(), type);
     }
     else
     {
         static UvmReflectionType*(*s_ApiProc)(UvmType*) = (decltype(s_ApiProc))GetUvmProc("il2cpp_type_get_object");
-
-        UvmReflectionType*& ref = s_Cache.FindOrAdd(type);
-        if (ref == nullptr)
-            ref = s_ApiProc(type);
-        return ref;
+        resolved = s_ApiProc(type);
     }
 
+    if (resolved != nullptr)
+    {
+        ::AcquireSRWLockExclusive(&s_Lock);
+        s_Cache.Insert(type, resolved);
+        ::ReleaseSRWLockExclusive(&s_Lock);
+    }
+    return resolved;
 }
 
 UvmClass* uvm_type_get_class(UvmType* type)
@@ -443,7 +583,15 @@ UvmClass* uvm_type_get_class(UvmType* type)
     }
     else
     {
-        static UvmClass*(*s_ApiProc)(UvmType*) = (decltype(s_ApiProc))GetUvmProc("il2cpp_type_get_class_or_element_class");
+        static UvmClass*(*s_ApiProc)(UvmType*) = []() -> UvmClass*(*)(UvmType*)
+        {
+            HMODULE mod = (HMODULE)Aoi::Unity::GetUvmHandle();
+            void* fn = ::GetProcAddress(mod, "il2cpp_class_from_il2cpp_type");
+            if (fn == nullptr)
+                fn = ::GetProcAddress(mod, "il2cpp_type_get_class_or_element_class");
+            AOI_PANIC(fn != nullptr, Aoi::Unity::g_Logger, L"Missing IL2CPP type-to-class export");
+            return reinterpret_cast<UvmClass*(*)(UvmType*)>(fn);
+        }();
         return s_ApiProc(type);
     }
 }
@@ -590,18 +738,27 @@ void* uvm_vtable_get_static_field_data(UvmVTable* vt)
 
 void* uvm_class_get_static_field_data(UvmClass* klass)
 {
+    if (klass == nullptr)
+        return nullptr;
+
     if (Aoi::Unity::IsMono())
     {
         UvmVTable* vtable = uvm_class_vtable(uvm_domain_get(), klass);
+        if (vtable == nullptr)
+            return nullptr;
+        static void(*s_InitClass)(UvmVTable*) = (decltype(s_InitClass))::GetProcAddress((HMODULE)Aoi::Unity::GetUvmHandle(), "mono_runtime_class_init");
+        if (s_InitClass != nullptr)
+            s_InitClass(vtable);
         return uvm_vtable_get_static_field_data(vtable);
     }
     else
     {
+        static void(*s_InitClass)(UvmClass*) = (decltype(s_InitClass))::GetProcAddress((HMODULE)Aoi::Unity::GetUvmHandle(), "il2cpp_runtime_class_init");
+        if (s_InitClass != nullptr)
+            s_InitClass(klass);
         static void*(*s_ApiProc)(UvmClass*) = (decltype(s_ApiProc))::GetProcAddress((HMODULE)Aoi::Unity::GetUvmHandle(), "il2cpp_class_get_static_field_data");
-        AOI_ASSERT(s_ApiProc != nullptr);
         return s_ApiProc != nullptr ? s_ApiProc(klass) : nullptr;
     }
-
 }
 
 const char* uvm_field_get_name(UvmField* field)
@@ -797,50 +954,63 @@ UvmType* uvm_signature_get_params(UvmMethodSignature* sig, void** iter)
     }
 }
 
+static void AppendAndFreeTypeName(UvmType* type, Aoi::StringBuilder<256>& sb)
+{
+    if (type == nullptr)
+        return;
+    if (char* name = uvm_type_get_name(type))
+    {
+        sb.Append(name);
+        uvm_free(name);
+    }
+}
+
 void uvm_method_signature_str(UvmMethod* method, Aoi::StringBuilder<256>& sb)
 {
+    if (method == nullptr)
+        return;
+
     if (Aoi::Unity::IsMono())
     {
         UvmMethodSignature* monoSig = uvm_method_signature(method);
-        UvmType* retType = uvm_signature_get_return_type(monoSig);
-        sb.Append(uvm_type_get_name(retType));
+        if (monoSig == nullptr)
+            return;
+
+        AppendAndFreeTypeName(uvm_signature_get_return_type(monoSig), sb);
         sb.Append("(");
 
         uint32_t nParams = uvm_signature_get_param_count(monoSig);
         if (nParams > 0)
         {
             void* iter = nullptr;
-            sb.Append(uvm_type_get_name(uvm_signature_get_params(monoSig, &iter)));
+            if (UvmType* firstParam = uvm_signature_get_params(monoSig, &iter))
+                AppendAndFreeTypeName(firstParam, sb);
             while (UvmType* paramType = uvm_signature_get_params(monoSig, &iter))
             {
                 sb.Append(",");
-                sb.Append(uvm_type_get_name(paramType));
+                AppendAndFreeTypeName(paramType, sb);
             }
         }
         sb.Append(")");
     }
     else
     {
-        UvmType* retType = uvm_method_get_return_type(method);
-        sb.Append(uvm_type_get_name(retType));
+        AppendAndFreeTypeName(uvm_method_get_return_type(method), sb);
         sb.Append("(");
 
         uint32_t nParams = uvm_method_get_param_count(method);
         if (nParams > 0) 
         {
-            UvmType* param1 = uvm_method_get_param(method, 0);
-            sb.Append(uvm_type_get_name(param1));
+            AppendAndFreeTypeName(uvm_method_get_param(method, 0), sb);
 
             for (uint32_t i = 1; i < nParams; ++i) 
             {
-                UvmType* param = uvm_method_get_param(method, i);
                 sb.Append(",");
-                sb.Append(uvm_type_get_name(param));
+                AppendAndFreeTypeName(uvm_method_get_param(method, i), sb);
             }
         }
         sb.Append(")");
     }
-
 }
 
 UvmClass* uvm_class_get_parent(UvmClass* klass)
@@ -901,15 +1071,31 @@ UvmMethod* uvm_object_get_virtual_method(UvmObject* obj, UvmMethod* method)
 
 void* uvm_method_get_pointer(UvmMethod* method)
 {
-    static Aoi::HashMap<UvmMethod*, void*> s_Cache;
+    if (method == nullptr)
+        return nullptr;
 
     if (Aoi::Unity::IsMono())
     {
-        static void*(*s_ApiProc)(UvmMethod*) = (decltype(s_ApiProc))GetUvmProc("mono_compile_method");
+        static SRWLOCK s_Lock = SRWLOCK_INIT;
+        static Aoi::HashMap<UvmMethod*, void*> s_Cache;
 
-        void*& addr = s_Cache.FindOrAdd(method);
-        if (addr == nullptr)
-            addr = s_ApiProc(method);
+        ::AcquireSRWLockShared(&s_Lock);
+        if (void** existing = s_Cache.Get(method); existing != nullptr && *existing != nullptr)
+        {
+            void* result = *existing;
+            ::ReleaseSRWLockShared(&s_Lock);
+            return result;
+        }
+        ::ReleaseSRWLockShared(&s_Lock);
+
+        static void*(*s_ApiProc)(UvmMethod*) = (decltype(s_ApiProc))GetUvmProc("mono_compile_method");
+        void* addr = s_ApiProc(method);
+        if (addr != nullptr)
+        {
+            ::AcquireSRWLockExclusive(&s_Lock);
+            s_Cache.Insert(method, addr);
+            ::ReleaseSRWLockExclusive(&s_Lock);
+        }
         return addr;
     }
     else
@@ -923,16 +1109,28 @@ void* uvm_method_get_unmanaged_thunk(UvmMethod* method)
     if (method == nullptr)
         return nullptr;
 
-    static Aoi::HashMap<UvmMethod*, void*> s_Cache;
-
     if (Aoi::Unity::IsMono())
     {
+        static SRWLOCK s_Lock = SRWLOCK_INIT;
+        static Aoi::HashMap<UvmMethod*, void*> s_Cache;
+
+        ::AcquireSRWLockShared(&s_Lock);
+        if (void** existing = s_Cache.Get(method); existing != nullptr && *existing != nullptr)
+        {
+            void* result = *existing;
+            ::ReleaseSRWLockShared(&s_Lock);
+            return result;
+        }
+        ::ReleaseSRWLockShared(&s_Lock);
+
         static void*(*s_ApiProc)(UvmMethod*) = (decltype(s_ApiProc))GetUvmProc("mono_method_get_unmanaged_thunk");
-
-        void*& thunk = s_Cache.FindOrAdd(method);
-        if (thunk == nullptr)
-            thunk = s_ApiProc(method);
-
+        void* thunk = s_ApiProc(method);
+        if (thunk != nullptr)
+        {
+            ::AcquireSRWLockExclusive(&s_Lock);
+            s_Cache.Insert(method, thunk);
+            ::ReleaseSRWLockExclusive(&s_Lock);
+        }
         return thunk;
     }
     else
@@ -998,22 +1196,37 @@ UvmObject* uvm_object_new(UvmClass* klass)
         static UvmObject*(*s_ApiProc)(UvmClass*) = (decltype(s_ApiProc))GetUvmProc("il2cpp_object_new");
         return s_ApiProc(klass);
     }
-
 }
 
-void* uvm_gchandle_new(UvmObject* obj, bool pinned)
+UvmObject* uvm_value_box(UvmClass* klass, void* data)
 {
+    if (klass == nullptr || data == nullptr)
+        return nullptr;
+
     if (Aoi::Unity::IsMono())
     {
-        static void*(*s_ApiProc)(UvmObject*, bool) = (decltype(s_ApiProc))GetUvmProc("mono_gchandle_new");
-        return s_ApiProc(obj, pinned);
+        static UvmObject*(*s_ApiProc)(UvmDomain*, UvmClass*, void*) = (decltype(s_ApiProc))GetUvmProc("mono_value_box");
+        return s_ApiProc(uvm_domain_get(), klass, data);
     }
     else
     {
-        static void*(*s_ApiProc)(UvmObject*, bool) = (decltype(s_ApiProc))GetUvmProc("il2cpp_gchandle_new");
+        static UvmObject*(*s_ApiProc)(UvmClass*, void*) = (decltype(s_ApiProc))GetUvmProc("il2cpp_value_box");
+        return s_ApiProc(klass, data);
+    }
+}
+
+uint32_t uvm_gchandle_new(UvmObject* obj, bool pinned)
+{
+    if (Aoi::Unity::IsMono())
+    {
+        static uint32_t(*s_ApiProc)(UvmObject*, int32_t) = (decltype(s_ApiProc))GetUvmProc("mono_gchandle_new");
+        return s_ApiProc(obj, pinned ? 1 : 0);
+    }
+    else
+    {
+        static uint32_t(*s_ApiProc)(UvmObject*, bool) = (decltype(s_ApiProc))GetUvmProc("il2cpp_gchandle_new");
         return s_ApiProc(obj, pinned);
     }
-
 }
 
 void uvm_runtime_object_init(UvmObject* obj)
@@ -1077,32 +1290,36 @@ UvmObject* uvm_runtime_invoke(UvmMethod* method, void* obj, void** params, void*
 
 bool uvm_class_is_subclass_of(UvmClass* klass, UvmClass* klassc, bool check_interfaces)
 {
+    if (klass == nullptr || klassc == nullptr)
+        return false;
+
     if (Aoi::Unity::IsMono())
     {
-        static bool(*s_ApiProc)(UvmClass*, UvmClass*, bool) = (decltype(s_ApiProc))GetUvmProc("mono_class_is_subclass_of");
-        return s_ApiProc(klass, klassc, check_interfaces);
+        static int32_t(*s_ApiProc)(UvmClass*, UvmClass*, int32_t) = (decltype(s_ApiProc))GetUvmProc("mono_class_is_subclass_of");
+        return s_ApiProc(klass, klassc, check_interfaces ? 1 : 0) != 0;
     }
     else
     {
         static bool(*s_ApiProc)(UvmClass*, UvmClass*, bool) = (decltype(s_ApiProc))GetUvmProc("il2cpp_class_is_subclass_of");
         return s_ApiProc(klass, klassc, check_interfaces);
     }
-
 }
 
 bool uvm_class_is_valuetype(UvmClass* klass)
 {
+    if (klass == nullptr)
+        return false;
+
     if (Aoi::Unity::IsMono())
     {
-        static bool(*s_ApiProc)(UvmClass*) = (decltype(s_ApiProc))GetUvmProc("mono_class_is_valuetype");
-        return s_ApiProc(klass);
+        static int32_t(*s_ApiProc)(UvmClass*) = (decltype(s_ApiProc))GetUvmProc("mono_class_is_valuetype");
+        return s_ApiProc(klass) != 0;
     }
     else
     {
         static bool(*s_ApiProc)(UvmClass*) = (decltype(s_ApiProc))GetUvmProc("il2cpp_class_is_valuetype");
         return s_ApiProc(klass);
     }
-
 }
 
 UvmClass* uvm_method_get_class(UvmMethod* method)
@@ -1150,30 +1367,19 @@ void* uvm_lookup_internal_call(UvmMethod* method)
     }
 }
 
-void* uvm_resolve_icall(const char* name)
+void uvm_gchandle_free(uint32_t handle)
 {
-    if (Aoi::Unity::IsMono())
-    {
-        AOI_ASSERT(false);
-        return nullptr;
-    }
-    else
-    {
-        static void* (*s_ApiProc)(const char*) = (decltype(s_ApiProc))GetUvmProc("il2cpp_resolve_icall");
-        return s_ApiProc(name);
-    }
-}
+    if (handle == 0)
+        return;
 
-void uvm_gchandle_free(void* handle)
-{
     if (Aoi::Unity::IsMono())
     {
-        static void(*s_ApiProc)(void*) = (decltype(s_ApiProc))GetUvmProc("mono_gchandle_free");
+        static void(*s_ApiProc)(uint32_t) = (decltype(s_ApiProc))GetUvmProc("mono_gchandle_free");
         s_ApiProc(handle);
     }
     else
     {
-        static void(*s_ApiProc)(void*) = (decltype(s_ApiProc))GetUvmProc("il2cpp_gchandle_free");
+        static void(*s_ApiProc)(uint32_t) = (decltype(s_ApiProc))GetUvmProc("il2cpp_gchandle_free");
         s_ApiProc(handle);
     }
 }
@@ -1189,41 +1395,62 @@ UvmReflectionMethod* uvm_method_get_object(UvmMethod* method)
     if (method == nullptr)
         return nullptr;
 
+    static SRWLOCK s_Lock = SRWLOCK_INIT;
     static Aoi::HashMap<UvmMethod*, UvmReflectionMethod*> s_Cache;
 
-    UvmReflectionMethod*& refMethod = s_Cache.FindOrAdd(method);
+    ::AcquireSRWLockShared(&s_Lock);
+    if (UvmReflectionMethod** existing = s_Cache.Get(method); existing != nullptr && *existing != nullptr)
+    {
+        UvmReflectionMethod* result = *existing;
+        ::ReleaseSRWLockShared(&s_Lock);
+        return result;
+    }
+    ::ReleaseSRWLockShared(&s_Lock);
+
+    UvmReflectionMethod* refMethod = nullptr;
+    if (Aoi::Unity::IsMono())
+    {
+        static UvmReflectionMethod*(*s_MonoApi)(UvmDomain*, UvmMethod*, UvmClass*) =
+            (decltype(s_MonoApi))::GetProcAddress((HMODULE)Aoi::Unity::GetUvmHandle(), "mono_method_get_object");
+        if (s_MonoApi != nullptr)
+            refMethod = s_MonoApi(uvm_domain_get(), method, nullptr);
+    }
+    else
+    {
+        static UvmReflectionMethod*(*s_Il2CppApi)(UvmMethod*, UvmClass*) =
+            (decltype(s_Il2CppApi))::GetProcAddress((HMODULE)Aoi::Unity::GetUvmHandle(), "il2cpp_method_get_object");
+        if (s_Il2CppApi != nullptr)
+            refMethod = s_Il2CppApi(method, nullptr);
+    }
+
     if (refMethod == nullptr)
     {
-        if (!Aoi::Unity::IsMono())
-        {
-            static UvmReflectionMethod*(*s_Il2CppApi)(UvmMethod*, UvmClass*) =
-                (decltype(s_Il2CppApi))::GetProcAddress((HMODULE)Aoi::Unity::GetUvmHandle(), "il2cpp_method_get_object");
-            if (s_Il2CppApi != nullptr)
-            {
-                refMethod = s_Il2CppApi(method, nullptr);
-                return refMethod;
-            }
-        }
-
         static UvmMethod* s_Method = uvm_class_get_method_from_name(uvm_methodinfo_get_class(), "GetMethodFromHandleInternalType_native", {});
-        AOI_ASSERT(s_Method != nullptr);
-
-        using Func = void*(*)(UvmMethod*,UvmType*,bool,MonoError*);
-        static Func s_ICall = (Func)uvm_lookup_internal_call(s_Method);
-        AOI_ASSERT(s_ICall != nullptr);
-
-        void* result = nullptr;
-        UvmType* type = uvm_class_get_type(uvm_method_get_class(method));
-
-        if (Aoi::Unity::IsMono())
+        using Func = void*(*)(UvmMethod*, UvmType*, int32_t, MonoError*);
+        static Func s_ICall = s_Method != nullptr ? (Func)uvm_lookup_internal_call(s_Method) : nullptr;
+        if (s_ICall != nullptr)
         {
-            MonoError err{};
-            result = s_ICall(method, type, false, &err);
+            UvmType* type = uvm_class_get_type(uvm_method_get_class(method));
+            void* result = nullptr;
+            if (Aoi::Unity::IsMono())
+            {
+                MonoError err{};
+                result = s_ICall(method, type, 0, &err);
+            }
+            else
+            {
+                result = s_ICall(method, type, 0, nullptr);
+            }
+            if (result != nullptr)
+                refMethod = Aoi::Unity::g_ICallsReturnHandle ? *(UvmReflectionMethod**)result : (UvmReflectionMethod*)result;
         }
-        else
-            result = s_ICall(method, type, false, nullptr);
+    }
 
-        refMethod = Aoi::Unity::g_ICallsReturnHandle ? *(UvmReflectionMethod**)result : (UvmReflectionMethod*)result;
+    if (refMethod != nullptr)
+    {
+        ::AcquireSRWLockExclusive(&s_Lock);
+        s_Cache.Insert(method, refMethod);
+        ::ReleaseSRWLockExclusive(&s_Lock);
     }
 
     return refMethod;
@@ -1240,39 +1467,61 @@ UvmReflectionField* uvm_field_get_object(UvmField* uvmField)
     if (uvmField == nullptr)
         return nullptr;
 
+    static SRWLOCK s_Lock = SRWLOCK_INIT;
     static Aoi::HashMap<UvmField*, UvmReflectionField*> s_Cache;
 
-    UvmReflectionField*& uvmRefField = s_Cache.FindOrAdd(uvmField);
+    ::AcquireSRWLockShared(&s_Lock);
+    if (UvmReflectionField** existing = s_Cache.Get(uvmField); existing != nullptr && *existing != nullptr)
+    {
+        UvmReflectionField* result = *existing;
+        ::ReleaseSRWLockShared(&s_Lock);
+        return result;
+    }
+    ::ReleaseSRWLockShared(&s_Lock);
+
+    UvmReflectionField* uvmRefField = nullptr;
+    if (Aoi::Unity::IsMono())
+    {
+        static UvmReflectionField*(*s_MonoApi)(UvmDomain*, UvmClass*, UvmField*) =
+            (decltype(s_MonoApi))::GetProcAddress((HMODULE)Aoi::Unity::GetUvmHandle(), "mono_field_get_object");
+        if (s_MonoApi != nullptr)
+            uvmRefField = s_MonoApi(uvm_domain_get(), uvm_field_get_parent(uvmField), uvmField);
+    }
+    else
+    {
+        static UvmReflectionField*(*s_Il2CppApi)(UvmField*, UvmClass*) =
+            (decltype(s_Il2CppApi))::GetProcAddress((HMODULE)Aoi::Unity::GetUvmHandle(), "il2cpp_field_get_object");
+        if (s_Il2CppApi != nullptr)
+            uvmRefField = s_Il2CppApi(uvmField, uvm_field_get_parent(uvmField));
+    }
+
     if (uvmRefField == nullptr)
     {
-        if (!Aoi::Unity::IsMono())
-        {
-            static UvmReflectionField*(*s_Il2CppApi)(UvmField*, UvmClass*) =
-                (decltype(s_Il2CppApi))::GetProcAddress((HMODULE)Aoi::Unity::GetUvmHandle(), "il2cpp_field_get_object");
-            if (s_Il2CppApi != nullptr)
-            {
-                uvmRefField = s_Il2CppApi(uvmField, uvm_field_get_parent(uvmField));
-                return uvmRefField;
-            }
-        }
-
         static UvmMethod* s_Method = uvm_class_get_method_from_name(uvm_fieldinfo_get_class(), "internal_from_handle_type", {});
-        AOI_ASSERT(s_Method != nullptr);
-
-        using Func = void*(*)(UvmField*,UvmType*,MonoError*);
-        static Func s_ICall = (Func)uvm_lookup_internal_call(s_Method);
-        AOI_ASSERT(s_ICall != nullptr);
-
-        void* result = nullptr;
-        if (Aoi::Unity::IsMono())
+        using Func = void*(*)(UvmField*, UvmType*, MonoError*);
+        static Func s_ICall = s_Method != nullptr ? (Func)uvm_lookup_internal_call(s_Method) : nullptr;
+        if (s_ICall != nullptr)
         {
-            MonoError err{};
-            result = s_ICall(uvmField, nullptr, &err);
+            void* result = nullptr;
+            if (Aoi::Unity::IsMono())
+            {
+                MonoError err{};
+                result = s_ICall(uvmField, nullptr, &err);
+            }
+            else
+            {
+                result = s_ICall(uvmField, nullptr, nullptr);
+            }
+            if (result != nullptr)
+                uvmRefField = Aoi::Unity::g_ICallsReturnHandle ? *(UvmReflectionField**)result : (UvmReflectionField*)result;
         }
-        else
-            result = s_ICall(uvmField, nullptr, nullptr);
+    }
 
-        uvmRefField = Aoi::Unity::g_ICallsReturnHandle ? *(UvmReflectionField**)result : (UvmReflectionField*)result;
+    if (uvmRefField != nullptr)
+    {
+        ::AcquireSRWLockExclusive(&s_Lock);
+        s_Cache.Insert(uvmField, uvmRefField);
+        ::ReleaseSRWLockExclusive(&s_Lock);
     }
 
     return uvmRefField;

@@ -15,7 +15,7 @@ namespace Unity
         static auto s_Method = typeof().GetMethod("get_bounds_Injected", nullptr, true).Wrap();
 
         Bounds ret;
-        s_Method.InternalCall<void>(*this, &ret);
+        Detail::CallInjected<void>(s_Method, *this, &ret);
 
         return ret;
     }

@@ -234,16 +234,16 @@ namespace Aoi::Gui
 
     struct  EllipseParams   
     { 
-        Color           BorderColor; 
-        float           BorderTh; 
-        Color           FillColor; 
+        Color           BorderColor     = Color::Transparent; 
+        float           BorderTh        = 0.f; 
+        Color           FillColor       = Color::Transparent; 
     };
 
     struct  TriangleParams  
     { 
-        Color           BorderColor; 
-        float           BorderTh; 
-        Color           FillColor; 
+        Color           BorderColor     = Color::Transparent; 
+        float           BorderTh        = 0.f; 
+        Color           FillColor       = Color::Transparent; 
     };
 
     struct  LineParams      
@@ -439,8 +439,6 @@ namespace Aoi::Gui
     Vector2             GetImageSize(TextureHandle hImage);
     void                UnloadImage(TextureHandle hImage);
 
-    void                ShowDemoWindow();
-
     inline Vector2      GetViewportSize() { return G.ViewportSize; }
     inline Vector2      GetViewportCenter() { return G.ViewportSize / 2.f; }
     inline Rect         GetViewportBounds() { return Rect(Vector2(), G.ViewportSize); }
@@ -499,10 +497,13 @@ namespace Aoi::Gui
         if (s == 0.0f)
         {
             r = g = b = v;
-            return LinearColor(r, g, b);
+            return LinearColor(r, g, b, a);
         }
 
-        h = Mod(h, 1.0f) / (60.0f / 360.0f);
+        h = Mod(h, 1.0f);
+        if (h < 0.0f)
+            h += 1.0f;
+        h /= (60.0f / 360.0f);
         int   i = (int)h;
         float f = h - (float)i;
         float p = v * (1.0f - s);
@@ -520,7 +521,7 @@ namespace Aoi::Gui
             default: r = v; g = p; b = q; break;
         }
 
-        return LinearColor(r, g, b);
+        return LinearColor(r, g, b, a);
     }
 
     constexpr float k1To255 = 1.f / 255.f;
@@ -571,7 +572,6 @@ struct IDWriteFactory5;
 struct IDWriteFontFace;
 struct IDWriteFontFamily;
 struct IDWriteInMemoryFontFileLoader;
-struct IDWriteBitmapRenderTarget;
 
 namespace Aoi::Gui
 {
@@ -594,16 +594,19 @@ namespace Aoi::Gui
 
     struct WndMsgBuffer
     {
-        static constexpr size_t kCapacity = 64;
+        static constexpr size_t kCapacity = 512;
         static constexpr size_t kMask = kCapacity - 1;
 
-        void Write(const WndMsg& msg)
+        bool Write(const WndMsg& msg)
         {
             size_t index = m_Write.load(std::memory_order_relaxed);
-            m_Buffer[index] = msg;
-
             size_t next = (index + 1) & kMask;
+            if (next == m_Read.load(std::memory_order_acquire))
+                return false;
+
+            m_Buffer[index] = msg;
             m_Write.store(next, std::memory_order_release);
+            return true;
         }
 
         bool Read(WndMsg& out)
@@ -645,7 +648,6 @@ namespace Aoi::Gui
         RenderBatchAction_None = 0,
         RenderBatchAction_SetClipRect = 1 << 0,
         RenderBatchAction_SetTexture = 1 << 1,
-        RenderBatchAction_SetFont = 1 << 2,
     };
 
     enum class LayoutType 
@@ -697,10 +699,10 @@ namespace Aoi::Gui
         bool        LmbDown;
         bool        PrevLmbDown;
 
-        MouseIcon   PrevIcon = MouseIcon_Default;
+        std::atomic<MouseIcon> PrevIcon{ MouseIcon_Default };
         MouseIcon   Icon = MouseIcon_Default;
 
-        Handle      Textures[MouseIcon_COUNT];
+        Handle      Textures[MouseIcon_COUNT]{};
     };
 
     struct Viewport
@@ -736,6 +738,7 @@ namespace Aoi::Gui
         bool        RequiresState() const   { return Flags > ContainerFlag_Clip; }
 
         size_t      Id;
+        size_t      PrevScrollId = 0;
         Rect        Bounds;
         uint32      Flags;
     };
@@ -819,10 +822,7 @@ namespace Aoi::Gui
 
         virtual void Render() = 0;
 
-        //virtual Texture2D CreateAtlasArray(int width, int height, int depth) = 0;
-        //virtual void SetSubarray(Texture2D array, uint32 depth, uint32 w, uint32 h, const uint8* data) = 0;
         virtual Texture2D CreateTexture(TextureFormat format, const uint8* pixels, uint32 width, uint32 height, uint32 depth = 1) = 0;
-        //virtual Texture2D CreateTextureR8(const uint8* pixels, int width, int height) = 0;
         virtual void UpdateTextureRegion(Texture2D tex, const RectU& region, const uint8* src, uint32 srcPitch, uint32 arraySlice = 0) = 0;
         virtual void DestroyTexture(Texture2D handle) = 0;
     };

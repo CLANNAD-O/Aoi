@@ -16,8 +16,25 @@ namespace Aoi
         }
         catch (System::Exception& ex)
         {
-            System::String message = ex.Message();
-            LogError(logFile, L"%d: %ls", line, message != null ? message.ToString().GetRawStringData() : L"Exception without message");
+            const wchar_t* msg = L"Exception without message";
+            try
+            {
+                if (ex != null)
+                {
+                    System::String message = ex.Message();
+                    if (message != null)
+                    {
+                        const wchar_t* raw = message.GetRawStringData();
+                        if (raw != nullptr)
+                            msg = raw;
+                    }
+                }
+            }
+            catch (...)
+            {
+                msg = L"Exception while formatting managed exception message";
+            }
+            LogError(logFile, L"%d: %ls", line, msg);
             return false;
         }
     }

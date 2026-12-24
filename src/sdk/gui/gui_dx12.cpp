@@ -146,8 +146,8 @@ namespace Aoi::Gui
         uint32      AllocateSrvSlot();
         D3D12_CPU_DESCRIPTOR_HANDLE GetSrvCpuHandle(uint32 slot) const;
         D3D12_GPU_DESCRIPTOR_HANDLE GetSrvGpuHandle(uint32 slot) const;
-        void        QueueTextureUpload(ID3D12Resource* destRes, uint32 slot, DXGI_FORMAT format, const RectU& region, const uint8* src, uint32 srcPitch, uint32 arraySlice);
-        void        RecordPendingCopies();
+        bool        QueueTextureUpload(ID3D12Resource* destRes, uint32 slot, DXGI_FORMAT format, const RectU& region, const uint8* src, uint32 srcPitch, uint32 arraySlice);
+        void        RecordPendingCopies(D3D12_RESOURCE_STATES* outNextStates);
         void        EnsureInstanceBuffer(FrameContext& frame, size_t requiredItems);
 
     private:
@@ -215,13 +215,6 @@ namespace Aoi::Gui
         AOI_PANIC(SUCCEEDED(hr) && m_PsBlob != nullptr, m_Context.Logger, L"Unable to compile DX12 pixel shader: %08X", hr);
 
         CreateBackBuffers();
-
-        if (!m_Frames.Empty())
-        {
-            hr = m_Device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, m_Frames[0].CommandAllocator, nullptr, IID_PPV_ARGS(&m_CommandList));
-            AOI_PANIC(SUCCEEDED(hr) && m_CommandList != nullptr, m_Context.Logger, L"ID3D12Device::CreateCommandList failed: %08X", hr);
-            m_CommandList->Close();
-        }
     }
 
     DirectX12Backend::~DirectX12Backend()
@@ -513,6 +506,14 @@ namespace Aoi::Gui
         }
 
         CreatePipelineState(backBufferFormat);
+
+        if (m_CommandList == nullptr && !m_Frames.Empty())
+        {
+            hr = m_Device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, m_Frames[0].CommandAllocator, nullptr, IID_PPV_ARGS(&m_CommandList));
+            AOI_PANIC(SUCCEEDED(hr) && m_CommandList != nullptr, m_Context.Logger, L"ID3D12Device::CreateCommandList failed: %08X", hr);
+            m_CommandList->Close();
+        }
+
         m_BackBuffersReady = true;
     }
 
@@ -616,7 +617,7 @@ namespace Aoi::Gui
         return handle;
     }
 
-    void DirectX12Backend::QueueTextureUpload(
+    bool DirectX12Backend::QueueTextureUpload(
         ID3D12Resource* destRes,
         uint32 slot,
         DXGI_FORMAT format,
@@ -626,12 +627,12 @@ namespace Aoi::Gui
         uint32 arraySlice)
     {
         if (destRes == nullptr || src == nullptr || region.IsInverted())
-            return;
+            return false;
 
         const uint32 copyW = region.MaxX - region.MinX;
         const uint32 copyH = region.MaxY - region.MinY;
         if (copyW == 0 || copyH == 0)
-            return;
+            return false;
 
         const uint32 bpp = BytesPerPixel(format);
         const uint32 rowBytes = copyW * bpp;
@@ -650,7 +651,7 @@ namespace Aoi::Gui
             nullptr,
             IID_PPV_ARGS(&uploadBuf));
         if (FAILED(hr) || uploadBuf == nullptr)
-            return;
+            return false;
 
         uint8* mapped = nullptr;
         D3D12_RANGE readRange{ 0, 0 };
@@ -663,7 +664,7 @@ namespace Aoi::Gui
         else
         {
             uploadBuf->Release();
-            return;
+            return false;
         }
 
         m_PendingCopies.PushBack(PendingCopy
@@ -679,10 +680,14 @@ namespace Aoi::Gui
             .ArraySlice = arraySlice,
             .Format = format
         });
+        return true;
     }
 
     Texture2D DirectX12Backend::CreateTexture(TextureFormat format, const uint8* pixels, uint32 width, uint32 height, uint32 depth)
     {
+        if (width == 0 || height == 0 || depth == 0)
+            return Texture2D{};
+
         const uint32 slot = AllocateSrvSlot();
         if (slot == 0)
             return Texture2D{};
@@ -717,6 +722,44 @@ namespace Aoi::Gui
             return Texture2D{};
         }
 
+        if (pixels != nullptr)
+        {
+            const uint32 srcPitch = GetBytesPerChannel(format) * GetChannelCount(format) * width;
+            const size_t sliceSize = static_cast<size_t>(srcPitch) * height;
+            bool uploadOk = true;
+            for (uint32 slice = 0; slice < depth; ++slice)
+            {
+                if (!QueueTextureUpload(texture, slot, dxgiFormat, RectU{ 0, 0, width, height }, pixels + static_cast<size_t>(slice) * sliceSize, srcPitch, slice))
+                {
+                    uploadOk = false;
+                    break;
+                }
+            }
+
+            if (!uploadOk)
+            {
+                size_t writeIdx = 0;
+                for (size_t i = 0; i < m_PendingCopies.Size(); ++i)
+                {
+                    if (m_PendingCopies[i].DestResource == texture)
+                    {
+                        if (m_PendingCopies[i].UploadBuffer != nullptr)
+                            m_PendingCopies[i].UploadBuffer->Release();
+                    }
+                    else
+                    {
+                        if (writeIdx != i)
+                            m_PendingCopies[writeIdx] = m_PendingCopies[i];
+                        ++writeIdx;
+                    }
+                }
+                m_PendingCopies.Resize(writeIdx);
+                texture->Release();
+                m_SrvSlotUsed[slot] = false;
+                return Texture2D{};
+            }
+        }
+
         D3D12_SHADER_RESOURCE_VIEW_DESC srvDesc{};
         srvDesc.Format = dxgiFormat;
         srvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
@@ -735,12 +778,6 @@ namespace Aoi::Gui
 
         m_SlotFormat[slot] = dxgiFormat;
         m_SlotState[slot] = initialState;
-
-        if (pixels != nullptr)
-        {
-            const uint32 srcPitch = GetBytesPerChannel(format) * GetChannelCount(format) * width;
-            QueueTextureUpload(texture, slot, dxgiFormat, RectU{ 0, 0, width, height }, pixels, srcPitch, 0);
-        }
 
         return Texture2D
         {
@@ -761,7 +798,7 @@ namespace Aoi::Gui
         if (slot == 0 || slot >= kMaxSrvSlots || !m_SrvSlotUsed[slot])
             return;
 
-        QueueTextureUpload(
+        (void)QueueTextureUpload(
             static_cast<ID3D12Resource*>(tex.Tex),
             slot,
             m_SlotFormat[slot],
@@ -777,6 +814,24 @@ namespace Aoi::Gui
             return;
 
         WaitForGpu();
+
+        // Purge any queued copies targeting this resource to prevent UAF on next Render().
+        size_t writeIdx = 0;
+        for (size_t i = 0; i < m_PendingCopies.Size(); ++i)
+        {
+            if (m_PendingCopies[i].DestResource == texture2D.Tex)
+            {
+                if (m_PendingCopies[i].UploadBuffer != nullptr)
+                    m_PendingCopies[i].UploadBuffer->Release();
+            }
+            else
+            {
+                if (writeIdx != i)
+                    m_PendingCopies[writeIdx] = m_PendingCopies[i];
+                ++writeIdx;
+            }
+        }
+        m_PendingCopies.Resize(writeIdx);
 
         const uint32 slot = static_cast<uint32>(reinterpret_cast<uintptr_t>(texture2D.View));
         if (slot > 0 && slot < kMaxSrvSlots)
@@ -825,19 +880,19 @@ namespace Aoi::Gui
         frame.InstanceBufferCapacity = newCap;
     }
 
-    void DirectX12Backend::RecordPendingCopies()
+    void DirectX12Backend::RecordPendingCopies(D3D12_RESOURCE_STATES* nextStates)
     {
         if (m_PendingCopies.Empty())
             return;
 
         for (const PendingCopy& copy : m_PendingCopies)
         {
-            if (m_SlotState[copy.Slot] != D3D12_RESOURCE_STATE_COPY_DEST)
+            if (nextStates[copy.Slot] != D3D12_RESOURCE_STATE_COPY_DEST)
             {
                 D3D12_RESOURCE_BARRIER toCopy = MakeTransitionBarrier(
-                    copy.DestResource, m_SlotState[copy.Slot], D3D12_RESOURCE_STATE_COPY_DEST);
+                    copy.DestResource, nextStates[copy.Slot], D3D12_RESOURCE_STATE_COPY_DEST);
                 m_CommandList->ResourceBarrier(1, &toCopy);
-                m_SlotState[copy.Slot] = D3D12_RESOURCE_STATE_COPY_DEST;
+                nextStates[copy.Slot] = D3D12_RESOURCE_STATE_COPY_DEST;
             }
 
             D3D12_TEXTURE_COPY_LOCATION dstLoc{};
@@ -861,12 +916,12 @@ namespace Aoi::Gui
         // Transition all copied textures back to PIXEL_SHADER_RESOURCE.
         for (const PendingCopy& copy : m_PendingCopies)
         {
-            if (m_SlotState[copy.Slot] == D3D12_RESOURCE_STATE_COPY_DEST)
+            if (nextStates[copy.Slot] == D3D12_RESOURCE_STATE_COPY_DEST)
             {
                 D3D12_RESOURCE_BARRIER toSrv = MakeTransitionBarrier(
                     copy.DestResource, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
                 m_CommandList->ResourceBarrier(1, &toSrv);
-                m_SlotState[copy.Slot] = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+                nextStates[copy.Slot] = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
             }
         }
     }
@@ -879,6 +934,9 @@ namespace Aoi::Gui
         size_t totalItems = 0;
         for (Layer* layer : m_Context.Layers)
             totalItems += layer->RenderItems.Size();
+
+        if (m_Context.Viewport.Size.X <= 0.f || m_Context.Viewport.Size.Y <= 0.f)
+            totalItems = 0;
 
         if (totalItems == 0 && m_PendingCopies.Empty())
         {
@@ -900,7 +958,9 @@ namespace Aoi::Gui
         if (FAILED(m_CommandList->Reset(frame.CommandAllocator, m_PipelineState)))
             return;
 
-        RecordPendingCopies();
+        D3D12_RESOURCE_STATES nextStates[kMaxSrvSlots];
+        memcpy(nextStates, m_SlotState, sizeof(nextStates));
+        RecordPendingCopies(nextStates);
 
         if (totalItems > 0 && frame.BackBuffer != nullptr)
         {
@@ -1004,6 +1064,7 @@ namespace Aoi::Gui
 
         ID3D12CommandList* cmdLists[] = { m_CommandList };
         m_CommandQueue->ExecuteCommandLists(1, cmdLists);
+        memcpy(m_SlotState, nextStates, sizeof(m_SlotState));
 
         const UINT64 fenceValue = m_NextFenceValue++;
         if (SUCCEEDED(m_CommandQueue->Signal(m_Fence, fenceValue)))

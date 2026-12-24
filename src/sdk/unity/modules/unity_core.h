@@ -176,8 +176,8 @@ namespace Unity
         static Color                    yellow() { return Color(1.f, 0.92156863f, 0.015686275f, 1.f); }
         static Color                    cyan() { return Color(0.f, 1.f, 1.f, 1.f); }
         static Color                    magenta() { return Color(1.f, 0.f, 1.f, 1.f); }
-        static Color                    gray() { return Color(0.5f, 0.5f, 0.5f, 0.5f); }
-        static Color                    grey() { return Color(0.5f, 0.5f, 0.5f, 0.5f); }
+        static Color                    gray() { return Color(0.5f, 0.5f, 0.5f, 1.f); }
+        static Color                    grey() { return Color(0.5f, 0.5f, 0.5f, 1.f); }
         static Color                    clear() { return Color(0.f, 0.f, 0.f, 0.f); }
 
         float                           R;
@@ -271,16 +271,14 @@ namespace Unity
         static Object                   Instantiate(Object original);
         static Object                   Instantiate(Object original, const Vector3& position, const Quaternion& rotation);
         template <System::IsRefType T> 
-        static T                        Instantiate(T original) { return std::bit_cast<T>(Instantiate(original)); }
+        static T                        Instantiate(T original) { return std::bit_cast<T>(Instantiate(static_cast<Object>(original))); }
         template <System::IsRefType T> 
-        static T                        Instantiate(T original, const Vector3& position, const Quaternion& rotation) { return std::bit_cast<T>(Instantiate((Object)original, position, rotation)); }
+        static T                        Instantiate(T original, const Vector3& position, const Quaternion& rotation) { return std::bit_cast<T>(Instantiate(static_cast<Object>(original), position, rotation)); }
 
         int                             GetInstanceID();
+        void*                           GetCachedPtr() const { THROW_IF_NULL(); return ((Fields*)m_Ptr)->CachedPtr; }
 
     private:
-        void*                           GetCachedPtr() { return ((Fields*)m_Ptr)->CachedPtr; }
-
-        static bool                     IsNativeObjectAlive(Object o) { return o == null; }
         static bool                     CompareBaseObjects(Object lhs, Object rhs)
         {
             bool nullLhs = lhs == null;
@@ -289,6 +287,17 @@ namespace Unity
             return (nullLhs && nullRhs) || (!nullLhs && !nullRhs && lhs.m_Ptr == rhs.m_Ptr);
         }
     };
+
+    namespace Detail
+    {
+        template <typename RetT, typename ObjT, typename... Args>
+        inline RetT CallInjected(System::MethodInfoWrapper& method, const ObjT& obj, Args... args)
+        {
+            if ((method.Flags & System::MethodAttributes::Static) != 0)
+                return method.InternalCall<RetT>(args...);
+            return method.InternalCall<RetT>(obj, args...);
+        }
+    }
 
     class Component : public Object
     {
@@ -604,7 +613,7 @@ namespace Unity
 
         static System::Type             typeof();
 
-        static AssetBundle              LoadFromMemory(System::Array<System::Char> binary);
+        static AssetBundle              LoadFromMemory(System::Array<System::Byte> binary);
         static AssetBundle              LoadFromFile(System::String);
 
         Object                          LoadAsset(System::String name, System::Type type);
@@ -678,7 +687,7 @@ namespace Unity
 
         System::Type                    m_Type;
         void*                           m_UpdateDelegate;
-        void**                          m_UpdateFunction;
+        void*                           m_UpdateFunction;
         void*                           m_LoopConditionFunction;
         int                             m_NumSubSystems;
     };
@@ -690,7 +699,7 @@ namespace Unity
         System::Type                    m_Type;
         System::Array<PlayerLoopSystem> m_SubSystemList;
         void*                           m_UpdateDelegate;
-        void**                          m_UpdateFunction;
+        void*                           m_UpdateFunction;
         void*                           m_LoopConditionFunction;
     };
 
@@ -758,18 +767,5 @@ namespace Unity
         static System::Type             typeof();
 
         static EventSystem              GetCurrent();
-    };
-
-    class PostProcessLayer : public MonoBehaviour
-    {
-    public:
-        using MonoBehaviour::MonoBehaviour;
-
-        static System::Type             typeof();
-
-        CommandBuffer                   m_LegacyCmdBufferBeforeReflections();
-        CommandBuffer                   m_LegacyCmdBufferBeforeLighting();
-        CommandBuffer                   m_LegacyCmdBufferOpaque();
-        CommandBuffer                   m_LegacyCmdBuffer();
     };
 }
