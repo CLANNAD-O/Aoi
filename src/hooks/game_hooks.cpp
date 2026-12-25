@@ -99,9 +99,6 @@ namespace Aoi::GameHooks
             return false;
         }
 
-        ::FlushInstructionCache(::GetCurrentProcess(), nullptr, 0);
-        ::Sleep(20);
-
         Aoi::Log(App::Logger(), L"Waiting for Unity...");
         const ULONGLONG elapsed = ::GetTickCount64() - start;
         const ULONGLONG remaining = (elapsed < timeoutMs) ? (timeoutMs - elapsed) : 0;

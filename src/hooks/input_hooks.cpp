@@ -60,12 +60,19 @@ namespace Aoi::InputHooks
         std::atomic<UINT>     g_ToggleMenuMsg{ 0 };
         std::atomic<HWND>     g_GameWndHandle{ nullptr };
 
-        SRWLOCK               g_WndProcLock = SRWLOCK_INIT;
-        HWND                  g_SubclassedHwnd = nullptr;
-        WNDPROC               g_OrigWndProc = nullptr;
+        std::atomic<HWND>     g_SubclassedHwnd{ nullptr };
+        std::atomic<WNDPROC>  g_OrigWndProc{ nullptr };
 
         bool                  g_BlockedKeyDown[256]{};
         bool                  g_BlockedMouseDown[5]{};
+
+        void ClearBlockedInputState()
+        {
+            memset(g_BlockedKeyDown, 0, sizeof(g_BlockedKeyDown));
+            memset(g_BlockedMouseDown, 0, sizeof(g_BlockedMouseDown));
+        }
+
+        void RestoreGameWndProc(HWND onlyIfHwnd = nullptr);
 
         bool IsRectRestrictedClip(const RECT& r)
         {
@@ -99,6 +106,10 @@ namespace Aoi::InputHooks
             case WM_KILLFOCUS:
             case WM_CAPTURECHANGED:
             case WM_ACTIVATEAPP:
+                if (msg != WM_ACTIVATEAPP || wParam == FALSE)
+                    ClearBlockedInputState();
+                Aoi::Gui::HandleWndMsg(hwnd, msg, wParam, lParam);
+                break;
             case WM_DISPLAYCHANGE:
 #ifdef WM_DPICHANGED
             case WM_DPICHANGED:
@@ -107,27 +118,49 @@ namespace Aoi::InputHooks
                 break;
             }
 
-            WNDPROC origProc = nullptr;
-            ::AcquireSRWLockShared(&g_WndProcLock);
-            origProc = g_OrigWndProc;
-            ::ReleaseSRWLockShared(&g_WndProcLock);
-
+            WNDPROC origProc = g_OrigWndProc.load(std::memory_order_acquire);
             if (msg == WM_NCDESTROY)
-            {
-                ::AcquireSRWLockExclusive(&g_WndProcLock);
-                if (g_SubclassedHwnd == hwnd)
-                {
-                    if (g_OrigWndProc != nullptr)
-                        ::SetWindowLongPtrW(hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(g_OrigWndProc));
-                    g_SubclassedHwnd = nullptr;
-                    g_OrigWndProc = nullptr;
-                }
-                ::ReleaseSRWLockExclusive(&g_WndProcLock);
-            }
+                RestoreGameWndProc(hwnd);
 
             if (origProc != nullptr)
                 return ::CallWindowProcW(origProc, hwnd, msg, wParam, lParam);
             return ::DefWindowProcW(hwnd, msg, wParam, lParam);
+        }
+
+        void RestoreGameWndProc(HWND onlyIfHwnd)
+        {
+            HWND hwnd = g_SubclassedHwnd.load(std::memory_order_acquire);
+            if (hwnd == nullptr || (onlyIfHwnd != nullptr && hwnd != onlyIfHwnd))
+                return;
+
+            WNDPROC origProc = g_OrigWndProc.exchange(nullptr, std::memory_order_acq_rel);
+            g_SubclassedHwnd.store(nullptr, std::memory_order_release);
+            if (origProc != nullptr && ::IsWindow(hwnd))
+            {
+                if (::GetWindowLongPtrW(hwnd, GWLP_WNDPROC) == reinterpret_cast<LONG_PTR>(Hooked_GameWndProc))
+                    ::SetWindowLongPtrW(hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(origProc));
+            }
+        }
+
+        int BlockedMouseButtonIndex(UINT msg, WPARAM wParam, bool& isDown)
+        {
+            switch (msg)
+            {
+            case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: isDown = true;  return 0;
+            case WM_LBUTTONUP:                          isDown = false; return 0;
+            case WM_RBUTTONDOWN: case WM_RBUTTONDBLCLK: isDown = true;  return 1;
+            case WM_RBUTTONUP:                          isDown = false; return 1;
+            case WM_MBUTTONDOWN: case WM_MBUTTONDBLCLK: isDown = true;  return 2;
+            case WM_MBUTTONUP:                          isDown = false; return 2;
+            case WM_XBUTTONDOWN: case WM_XBUTTONDBLCLK:
+            case WM_XBUTTONUP:
+                isDown = (msg != WM_XBUTTONUP);
+                if (HIWORD(wParam) == XBUTTON1) return 3;
+                if (HIWORD(wParam) == XBUTTON2) return 4;
+                return -1;
+            default:
+                return -1;
+            }
         }
 
         uint64_t PackPoint(POINT pt)
@@ -146,8 +179,7 @@ namespace Aoi::InputHooks
 
         bool ShouldBlockGameInput()
         {
-            return g_GameInputPrevented.load(std::memory_order_acquire) &&
-                   !Aoi::Gui::InInternalInputCall();
+            return g_GameInputPrevented.load(std::memory_order_acquire);
         }
 
         template <size_t Index, bool IsEx>
@@ -201,8 +233,7 @@ namespace Aoi::InputHooks
         void OpenMenu()
         {
             TryHookLoadedXInput();
-            memset(g_BlockedKeyDown, 0, sizeof(g_BlockedKeyDown));
-            memset(g_BlockedMouseDown, 0, sizeof(g_BlockedMouseDown));
+            ClearBlockedInputState();
 
             POINT pos{};
             ::GetCursorPos(&pos);
@@ -214,7 +245,7 @@ namespace Aoi::InputHooks
                 int count = g_ShowCursorHook.unsafe_stdcall<int, BOOL>(TRUE);
                 g_OrigCursorCount.store(count - 1, std::memory_order_release);
 
-                while (count != 0)
+                for (int guard = 0; guard < 64 && count != 0; ++guard)
                     count = g_ShowCursorHook.unsafe_stdcall<int, BOOL>(count > 0 ? FALSE : TRUE);
 
                 g_ForceCursorVisible.store(true, std::memory_order_release);
@@ -254,7 +285,7 @@ namespace Aoi::InputHooks
 
                 const int target = g_OrigCursorCount.load(std::memory_order_acquire);
                 int count = g_ShowCursorHook.unsafe_stdcall<int, BOOL>(TRUE);
-                while (count != target)
+                for (int guard = 0; guard < 64 && count != target; ++guard)
                     count = g_ShowCursorHook.unsafe_stdcall<int, BOOL>(count < target ? TRUE : FALSE);
             }
 
@@ -276,8 +307,7 @@ namespace Aoi::InputHooks
             g_GameInputPrevented.store(false, std::memory_order_release);
             g_CursorPosLocked.store(false, std::memory_order_release);
             g_MenuVisible.store(false, std::memory_order_release);
-            memset(g_BlockedKeyDown, 0, sizeof(g_BlockedKeyDown));
-            memset(g_BlockedMouseDown, 0, sizeof(g_BlockedMouseDown));
+            ClearBlockedInputState();
 
             App::SaveConfig();
         }
@@ -306,6 +336,23 @@ namespace Aoi::InputHooks
 
             if (ShouldBlockGameInput() && IsGameWindowMessage(msg->hwnd))
             {
+                bool isMouseDown = false;
+                const int mouseBtn = BlockedMouseButtonIndex(msg->message, msg->wParam, isMouseDown);
+                if (mouseBtn >= 0)
+                {
+                    if (isMouseDown)
+                    {
+                        g_BlockedMouseDown[mouseBtn] = true;
+                        msg->message = WM_NULL;
+                    }
+                    else if (g_BlockedMouseDown[mouseBtn])
+                    {
+                        g_BlockedMouseDown[mouseBtn] = false;
+                        msg->message = WM_NULL;
+                    }
+                    return;
+                }
+
                 switch (msg->message)
                 {
                 case WM_KEYDOWN:
@@ -323,62 +370,6 @@ namespace Aoi::InputHooks
                         msg->message = WM_NULL;
                     }
                     break;
-                case WM_LBUTTONDOWN:
-                case WM_LBUTTONDBLCLK:
-                    g_BlockedMouseDown[0] = true;
-                    msg->message = WM_NULL;
-                    break;
-                case WM_LBUTTONUP:
-                    if (g_BlockedMouseDown[0])
-                    {
-                        g_BlockedMouseDown[0] = false;
-                        msg->message = WM_NULL;
-                    }
-                    break;
-                case WM_RBUTTONDOWN:
-                case WM_RBUTTONDBLCLK:
-                    g_BlockedMouseDown[1] = true;
-                    msg->message = WM_NULL;
-                    break;
-                case WM_RBUTTONUP:
-                    if (g_BlockedMouseDown[1])
-                    {
-                        g_BlockedMouseDown[1] = false;
-                        msg->message = WM_NULL;
-                    }
-                    break;
-                case WM_MBUTTONDOWN:
-                case WM_MBUTTONDBLCLK:
-                    g_BlockedMouseDown[2] = true;
-                    msg->message = WM_NULL;
-                    break;
-                case WM_MBUTTONUP:
-                    if (g_BlockedMouseDown[2])
-                    {
-                        g_BlockedMouseDown[2] = false;
-                        msg->message = WM_NULL;
-                    }
-                    break;
-                case WM_XBUTTONDOWN:
-                case WM_XBUTTONDBLCLK:
-                {
-                    const WORD xbtn = HIWORD(msg->wParam);
-                    if (xbtn == XBUTTON1) g_BlockedMouseDown[3] = true;
-                    else if (xbtn == XBUTTON2) g_BlockedMouseDown[4] = true;
-                    msg->message = WM_NULL;
-                    break;
-                }
-                case WM_XBUTTONUP:
-                {
-                    const WORD xbtn = HIWORD(msg->wParam);
-                    const int idx = (xbtn == XBUTTON1) ? 3 : (xbtn == XBUTTON2 ? 4 : -1);
-                    if (idx >= 0 && g_BlockedMouseDown[idx])
-                    {
-                        g_BlockedMouseDown[idx] = false;
-                        msg->message = WM_NULL;
-                    }
-                    break;
-                }
                 case WM_CHAR:
                 case WM_MOUSEMOVE:
                 case WM_MOUSEWHEEL:
@@ -623,6 +614,19 @@ namespace Aoi::InputHooks
         return true;
     }
 
+    void Shutdown()
+    {
+        g_MenuVisible.store(false, std::memory_order_release);
+        g_GameInputPrevented.store(false, std::memory_order_release);
+        g_CursorPosLocked.store(false, std::memory_order_release);
+        g_ForceCustomCursorTex.store(false, std::memory_order_release);
+        g_ForceCursorVisible.store(false, std::memory_order_release);
+        g_ForceCursorUnclip.store(false, std::memory_order_release);
+        g_GameWndHandle.store(nullptr, std::memory_order_release);
+
+        RestoreGameWndProc();
+    }
+
     bool IsMenuVisible()
     {
         return g_MenuVisible.load(std::memory_order_acquire);
@@ -632,29 +636,28 @@ namespace Aoi::InputHooks
     {
         g_GameWndHandle.store(hwnd, std::memory_order_release);
 
-        ::AcquireSRWLockExclusive(&g_WndProcLock);
-        if (g_SubclassedHwnd != hwnd)
-        {
-            if (g_SubclassedHwnd != nullptr && ::IsWindow(g_SubclassedHwnd) && g_OrigWndProc != nullptr)
-            {
-                const LONG_PTR current = ::GetWindowLongPtrW(g_SubclassedHwnd, GWLP_WNDPROC);
-                if (current == reinterpret_cast<LONG_PTR>(Hooked_GameWndProc))
-                    ::SetWindowLongPtrW(g_SubclassedHwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(g_OrigWndProc));
-            }
-            g_SubclassedHwnd = nullptr;
-            g_OrigWndProc = nullptr;
+        if (g_SubclassedHwnd.load(std::memory_order_acquire) == hwnd)
+            return;
 
-            if (hwnd != nullptr && ::IsWindow(hwnd))
+        RestoreGameWndProc();
+        if (hwnd != nullptr && ::IsWindow(hwnd))
+        {
+            const LONG_PTR current = ::GetWindowLongPtrW(hwnd, GWLP_WNDPROC);
+            if (current != 0 && current != reinterpret_cast<LONG_PTR>(Hooked_GameWndProc))
             {
+                g_OrigWndProc.store(reinterpret_cast<WNDPROC>(current), std::memory_order_release);
                 const LONG_PTR prev = ::SetWindowLongPtrW(hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(Hooked_GameWndProc));
                 if (prev != 0 && prev != reinterpret_cast<LONG_PTR>(Hooked_GameWndProc))
                 {
-                    g_SubclassedHwnd = hwnd;
-                    g_OrigWndProc = reinterpret_cast<WNDPROC>(prev);
+                    g_OrigWndProc.store(reinterpret_cast<WNDPROC>(prev), std::memory_order_release);
+                    g_SubclassedHwnd.store(hwnd, std::memory_order_release);
+                }
+                else
+                {
+                    g_OrigWndProc.store(nullptr, std::memory_order_release);
                 }
             }
         }
-        ::ReleaseSRWLockExclusive(&g_WndProcLock);
     }
 
     void RequestToggleMenu()

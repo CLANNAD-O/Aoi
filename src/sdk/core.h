@@ -394,15 +394,28 @@ namespace Aoi
         return Hash(&tmp, sizeof(T));
     }
 
+    inline constexpr size_t MixHash64(size_t x) noexcept
+    {
+        x ^= x >> 33;
+        x *= 0xff51afd7ed558ccdULL;
+        x ^= x >> 33;
+        x *= 0xc4ceb9fe1a85ec53ULL;
+        x ^= x >> 33;
+        return x;
+    }
+
     template <typename T> requires (!CharT<std::remove_cv_t<T>>)
     inline size_t Hash(T* v)
     {
-        return (size_t)((uintptr_t)v >> 3);
+        return MixHash64(static_cast<size_t>(reinterpret_cast<uintptr_t>(v)));
     }
 
-    inline constexpr size_t Hash(int v)             { return static_cast<size_t>(v); }
-    inline constexpr size_t Hash(int64 v)           { return static_cast<size_t>(v); }
-    inline constexpr size_t Hash(unsigned int v)    { return static_cast<size_t>(v); }
+    inline constexpr size_t Hash(int v)             { return MixHash64(static_cast<size_t>(v)); }
+    inline constexpr size_t Hash(unsigned int v)    { return MixHash64(static_cast<size_t>(v)); }
+    inline constexpr size_t Hash(long v)            { return MixHash64(static_cast<size_t>(v)); }
+    inline constexpr size_t Hash(unsigned long v)   { return MixHash64(static_cast<size_t>(v)); }
+    inline constexpr size_t Hash(int64 v)           { return MixHash64(static_cast<size_t>(v)); }
+    inline constexpr size_t Hash(uint64 v)          { return MixHash64(static_cast<size_t>(v)); }
 
     template <typename T>
     constexpr size_t GetTypeId() 
@@ -443,11 +456,11 @@ namespace Aoi
         Vector() = default;
         Vector(Allocator& alloc) : m_Alloc(&alloc)                  {}
         Vector(const Vector<T>& src)                                { m_Alloc = src.m_Alloc; operator=(src); }
-        Vector(Vector<T>&& src)                                     { m_Alloc = src.m_Alloc; operator=(std::move(src)); }
+        Vector(Vector<T>&& src) noexcept                            { m_Alloc = src.m_Alloc; operator=(std::move(src)); }
         ~Vector()                                                   { ClearFree(); }
 
-        Vector<T>&          operator=(const Vector<T>& src)         { if (&src == this) return *this; ClearFree(); Resize(src.m_Size); if (m_Size > 0 && src.m_Data) memcpy(m_Data, src.m_Data, m_Size * sizeof(T)); return *this; }
-        Vector<T>&          operator=(Vector<T>&& src)              { if (&src == this) return *this; ClearFree(); m_Alloc = src.m_Alloc; m_Data = src.m_Data; m_Size = src.m_Size; m_Capacity = src.m_Capacity; src.m_Data = nullptr; src.m_Capacity = src.m_Size = 0; return *this; }
+        Vector<T>&          operator=(const Vector<T>& src)         { if (&src == this) return *this; Resize(src.m_Size); if (m_Size > 0 && src.m_Data) memcpy(m_Data, src.m_Data, m_Size * sizeof(T)); return *this; }
+        Vector<T>&          operator=(Vector<T>&& src) noexcept     { if (&src == this) return *this; ClearFree(); m_Alloc = src.m_Alloc; m_Data = src.m_Data; m_Size = src.m_Size; m_Capacity = src.m_Capacity; src.m_Data = nullptr; src.m_Capacity = src.m_Size = 0; return *this; }
 
         void                Clear()                                 { m_Size = 0; }
         void                ClearFree()                             { if (m_Data) { m_Size = m_Capacity = 0; Free(*m_Alloc, m_Data); m_Data = nullptr; } }
@@ -506,14 +519,16 @@ namespace Aoi
         String(const wchar_t* str)                                  { operator=(str); }
         String(Allocator& alloc) : m_Data(alloc)                    {}
         String(const String& str) : m_Data(str.m_Data)              {}
-        String(String&& str) : m_Data(std::move(str.m_Data))        {}
+        String(String&& str) noexcept : m_Data(std::move(str.m_Data)) {}
         String(std::nullptr_t) = delete;
         ~String()                                                   { ClearFree(); }
 
         String&             operator=(const wchar_t* str);
         String&             operator=(const String& str)            { return operator=(str.CStr()); }
+        String&             operator=(String&& str) noexcept        { if (&str != this) m_Data = std::move(str.m_Data); return *this; }
 
         const wchar_t*      CStr()   const                          { return Empty() ? L"" : m_Data.Data(); }
+        WStringView         View()   const                          { return WStringView(CStr(), Length()); }
         bool                Empty() const                           { return m_Data.Size() <= 1; }
         size_t              Length() const                          { size_t sz = m_Data.Size(); return sz > 0 ? sz - 1 : 0; }
         size_t              Size() const                            { return Length(); }
@@ -586,7 +601,11 @@ namespace Aoi
 
         Map() = default;
         Map(Allocator& alloc) : m_Entries(alloc)                    {}
-        ~Map()                                                      { ClearFree(); }
+        Map(const Map&) = default;
+        Map(Map&&) noexcept = default;
+        Map&                operator=(const Map&) = default;
+        Map&                operator=(Map&&) noexcept = default;
+        ~Map() = default;
 
         const V*            Get(const K& key) const;
         V*                  Get(const K& key)                       { return const_cast<V*>(static_cast<const Map*>(this)->Get(key)); }
@@ -650,7 +669,29 @@ namespace Aoi
 
         HashMap() = default;
         HashMap(Allocator& alloc) : m_Entries(alloc) {}
-        ~HashMap() { ClearFree(); }
+        HashMap(const HashMap&) = default;
+        HashMap(HashMap&& other) noexcept
+            : m_Entries(std::move(other.m_Entries))
+            , m_Count(other.m_Count)
+            , m_UsedSlots(other.m_UsedSlots)
+        {
+            other.m_Count = 0;
+            other.m_UsedSlots = 0;
+        }
+        HashMap&            operator=(const HashMap&) = default;
+        HashMap&            operator=(HashMap&& other) noexcept
+        {
+            if (&other != this)
+            {
+                m_Entries = std::move(other.m_Entries);
+                m_Count = other.m_Count;
+                m_UsedSlots = other.m_UsedSlots;
+                other.m_Count = 0;
+                other.m_UsedSlots = 0;
+            }
+            return *this;
+        }
+        ~HashMap() = default;
 
         Iterator            begin()                                         { return Iterator(m_Entries.begin(), m_Entries.end()); }
         Iterator            end()                                           { return Iterator(m_Entries.end(), m_Entries.end()); }
@@ -666,7 +707,7 @@ namespace Aoi
         void                Insert(const K& key, const V& value)            { FindOrAdd(key) = value; }
         bool                Erase(const K& key);
 
-        void                Reserve(size_t cap)                             { if (cap > m_Entries.Size()) Grow(cap); }
+        void                Reserve(size_t cap)                             { const size_t minBuckets = (cap <= (kSizeMax - 6) / 10) ? ((cap * 10 + 6) / 7) : cap; if (minBuckets > m_Entries.Size()) Grow(minBuckets); }
 
         void                Clear()                                         { for (auto& e : m_Entries) e.State = SlotState::Empty; m_Count = 0; m_UsedSlots = 0; }
         void                ClearFree()                                     { m_Entries.ClearFree(); m_Count = 0; m_UsedSlots = 0; }
@@ -715,6 +756,10 @@ namespace Aoi
     struct IniFile
     {
         IniFile(const char16* fileName) : FileName(fileName) {}
+        IniFile(const IniFile&) = delete;
+        IniFile& operator=(const IniFile&) = delete;
+        IniFile(IniFile&&) = delete;
+        IniFile& operator=(IniFile&&) = delete;
         ~IniFile();
 
         Vector<IniFileSection*> Sections;
@@ -1055,6 +1100,8 @@ namespace Aoi
     inline size_t NextPowerOfTwo(size_t n) 
     {
         if (n <= 16) return 16;
+        constexpr size_t kMaxPow2 = size_t(1) << (sizeof(size_t) * 8 - 1);
+        AOI_PANIC(n <= kMaxPow2, nullptr, L"HashMap capacity overflow");
         return std::bit_ceil(n);
     }
 
@@ -1096,48 +1143,30 @@ namespace Aoi
         if (str == CStr())
             return *this;
 
-        if (!str || str[0] == '\0')
+        if (!str || str[0] == L'\0')
         {
-            ClearFree();
+            m_Data.Clear();
             return *this;
         }
 
         size_t len = 0;
         while (str[len]) len++;
 
-        const wchar_t* curBegin = m_Data.Data();
-        const wchar_t* curEnd = curBegin + m_Data.Size();
-        if (curBegin != nullptr && str >= curBegin && str < curEnd)
-        {
-            memmove(m_Data.Data(), str, (len + 1) * sizeof(wchar_t));
-            m_Data.Resize(len + 1);
-            return *this;
-        }
-
-        ClearFree();
         m_Data.Resize(len + 1);
         memcpy(m_Data.Data(), str, (len + 1) * sizeof(wchar_t));
-
         return *this;
     }
 
-    inline void String::Append(const wchar_t* str) 
+    inline void String::Append(const wchar_t* str)
     {
-        if (str && str[0] != '\0')
+        if (str && str[0] != L'\0')
         {
             size_t addLen = 0;
             while (str[addLen]) addLen++;
 
             const size_t oldLen = Length();
-            const wchar_t* curBegin = m_Data.Data();
-            const wchar_t* curEnd = curBegin + m_Data.Size();
-            const bool insideSelf = (curBegin != nullptr && str >= curBegin && str < curEnd);
-            const size_t selfOffset = insideSelf ? static_cast<size_t>(str - curBegin) : 0;
-
             m_Data.Resize(oldLen + addLen + 1);
-            const wchar_t* src = insideSelf ? (m_Data.Data() + selfOffset) : str;
-            memmove(m_Data.Data() + oldLen, src, addLen * sizeof(wchar_t));
-            m_Data[oldLen + addLen] = L'\0';
+            memcpy(m_Data.Data() + oldLen, str, (addLen + 1) * sizeof(wchar_t));
         }
     }
 

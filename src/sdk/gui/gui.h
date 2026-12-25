@@ -341,19 +341,6 @@ namespace Aoi::Gui
     void                BeginFrame();
     void                EndFrame();
 
-    class FrameScope
-    {
-    public:
-        FrameScope();
-        ~FrameScope();
-        FrameScope(const FrameScope&) = delete;
-        FrameScope& operator=(const FrameScope&) = delete;
-        explicit operator bool() const { return m_Active; }
-
-    private:
-        bool m_Active = false;
-    };
-
     inline double       GetTime() { return G.Time; }
     inline float        GetDeltaTime() { return G.DeltaTime; }
     inline float        GetFramerate() { return G.Framerate; }
@@ -455,8 +442,8 @@ namespace Aoi::Gui
     inline Vector2      GetViewportSize() { return G.ViewportSize; }
     inline Vector2      GetViewportCenter() { return G.ViewportSize / 2.f; }
     inline Rect         GetViewportBounds() { return Rect(Vector2(), G.ViewportSize); }
+    void                SetBackBufferSize(uint32 width, uint32 height);
     void                RefreshViewportScale();
-    bool                InInternalInputCall();
 
     bool                IsKeyDown(uint8 vk);
     bool                IsKeyJustDown(uint8 vk);
@@ -720,11 +707,14 @@ namespace Aoi::Gui
         MouseIcon   Icon = MouseIcon_Default;
 
         std::atomic<Handle> Textures[MouseIcon_COUNT]{};
+        bool        OwnedTextures[MouseIcon_COUNT]{};
     };
 
     struct Viewport
     {
         Vector2     Size;
+        Vector2     ClientSize;
+        Vector2     BackBufferSize;
         Handle      Hwnd;
         Handle      LastMonitor = 0;
         float       ScaleFactor;
@@ -764,7 +754,6 @@ namespace Aoi::Gui
 
     __declspec(align(16)) struct RenderItem
     {
-
         bool operator==(const RenderItem& other) const { return memcmp(this, &other, sizeof(RenderItem)) == 0; }
 
         union
@@ -773,9 +762,7 @@ namespace Aoi::Gui
             {
                 float Params14[4];
                 float Params58[4];
-                float Params912[4];
-                float Param13;
-                float Param14;
+                float Param9;
             };
 
             struct { Vector2 Center; Vector2 R; float BorderTh; } Ellipse;
@@ -789,7 +776,9 @@ namespace Aoi::Gui
         RenderItemType  Type;
         Color           Color1, Color2;
         float           Sin, Cos;
+        float           _Pad[2];
     };
+    static_assert(sizeof(RenderItem) == 64);
 
     struct RenderItemRes
     { 
@@ -889,7 +878,6 @@ namespace Aoi::Gui
 
         Vector<Font*>       Fonts{GeneralAlloc};
         Vector<Texture2D>   Textures{GeneralAlloc};
-        Vector<Texture2D>   PendingDestroyTextures{GeneralAlloc};
 
         HashMap<size_t, IStatePool*>  StatePools{GeneralAlloc};
 
@@ -905,16 +893,15 @@ namespace Aoi::Gui
         } Bitmap;
 
         std::atomic<bool>   ScaleDirty{ false };
+        std::atomic<uint64> BackBufferSizePacked{ 0 };
 
         IDWriteFactory5* DWriteFactory;
         IDWriteInMemoryFontFileLoader* DWriteFontFileLoader;
         Vector<IDWriteFontFamily*> FallbackFamilies{GeneralAlloc};
+        Vector<uint8> GlyphScratch{FontAlloc};
 
         Vector<uint8> KeysPressedThisFrame{GeneralAlloc};
         Vector<char16> CharsPressedThisFrame{GeneralAlloc};
-
-        bool ShouldCoUninitialize;
-        uint32 CoInitThreadId = 0;
 
         float Gamma, Contrast;
         uint8 GammaLUT[256];

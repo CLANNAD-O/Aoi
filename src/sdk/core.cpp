@@ -106,11 +106,14 @@ namespace Aoi
 
     void IniSave(IniFile& iniFile)
     {
+        if (iniFile.FileName == nullptr || iniFile.FileName[0] == L'\0')
+            return;
+
         HANDLE hFile = ::CreateFileW(iniFile.FileName, GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (hFile == INVALID_HANDLE_VALUE)
             return;
 
-        StringBuilder<512> sb;
+        StringBuilder<512> lineSb;
         IniStringBuilder valSb;
         DWORD written = 0;
 
@@ -119,9 +122,9 @@ namespace Aoi
             if (section->Entries.Empty())
                 continue;
 
-            sb.Clear();
-            sb.AppendF("[%s]", section->Name);
-            ::WriteFile(hFile, sb.CStr(), (DWORD)sb.SizeInBytes(), &written, nullptr);
+            lineSb.Clear();
+            lineSb.AppendF("[%s]", section->Name);
+            ::WriteFile(hFile, lineSb.CStr(), static_cast<DWORD>(lineSb.SizeInBytes()), &written, nullptr);
             ::WriteFile(hFile, "\r\n", 2, &written, nullptr);
 
             for (const IniFileEntry& entry : section->Entries)
@@ -131,9 +134,9 @@ namespace Aoi
                 valSb.Clear();
                 entry.WriteFn(entry.Data, valSb);
 
-                sb.Clear();
-                sb.AppendF("%s=%s", entry.Name, valSb.CStr());
-                ::WriteFile(hFile, sb.CStr(), (DWORD)sb.SizeInBytes(), &written, nullptr);
+                lineSb.Clear();
+                lineSb.AppendF("%s=%s", entry.Name, valSb.CStr());
+                ::WriteFile(hFile, lineSb.CStr(), static_cast<DWORD>(lineSb.SizeInBytes()), &written, nullptr);
                 ::WriteFile(hFile, "\r\n", 2, &written, nullptr);
             }
         }
@@ -429,7 +432,7 @@ namespace Aoi
         ::ReleaseSRWLockExclusive(GetLogLock(logFile));
     }
 
-    static void LogV(LogFile& logFile, const char16* tag, WORD textCol, const char16* fmt, va_list args)
+    static void LogV(LogFile& logFile, const char16* tag, WORD textCol, bool flushFile, const char16* fmt, va_list args)
     {
         char16 msgBuf[512];
         ::StringCchVPrintfW(msgBuf, _countof(msgBuf), fmt, args);
@@ -447,7 +450,8 @@ namespace Aoi
         {
             DWORD written;
             ::WriteFile(hFile, finalLine, (DWORD)(lineLen * sizeof(char16)), &written, 0);
-            ::FlushFileBuffers(hFile);
+            if (flushFile)
+                ::FlushFileBuffers(hFile);
         }
 
         if (hConsole != nullptr && hConsole != INVALID_HANDLE_VALUE)
@@ -473,28 +477,28 @@ namespace Aoi
     void Log(LogFile& logFile, const char16* fmt, ...)
     {
         va_list args; va_start(args, fmt);
-        LogV(logFile, L"INFO", FOREGROUND_INTENSITY | FOREGROUND_RED | FOREGROUND_GREEN | FOREGROUND_BLUE, fmt, args);
+        LogV(logFile, L"INFO", FOREGROUND_INTENSITY | FOREGROUND_RED | FOREGROUND_GREEN | FOREGROUND_BLUE, false, fmt, args);
         va_end(args);
     }
 
     void LogDebug(LogFile& logFile, const char16* fmt, ...)
     {
         va_list args; va_start(args, fmt);
-        LogV(logFile, L"DEBUG", FOREGROUND_INTENSITY, fmt, args);
+        LogV(logFile, L"DEBUG", FOREGROUND_INTENSITY, false, fmt, args);
         va_end(args);
     }
 
     void LogWarning(LogFile& logFile, const char16* fmt, ...)
     {
         va_list args; va_start(args, fmt);
-        LogV(logFile, L"WARNING", FOREGROUND_INTENSITY | FOREGROUND_RED | FOREGROUND_GREEN, fmt, args);
+        LogV(logFile, L"WARNING", FOREGROUND_INTENSITY | FOREGROUND_RED | FOREGROUND_GREEN, false, fmt, args);
         va_end(args);
     }
 
     void LogError(LogFile& logFile, const char16* fmt, ...)
     {
         va_list args; va_start(args, fmt);
-        LogV(logFile, L"ERROR", FOREGROUND_INTENSITY | FOREGROUND_RED, fmt, args);
+        LogV(logFile, L"ERROR", FOREGROUND_INTENSITY | FOREGROUND_RED, true, fmt, args);
         va_end(args);
     }
 }

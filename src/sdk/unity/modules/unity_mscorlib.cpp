@@ -214,14 +214,21 @@ namespace System
         if (loaded != nullptr)
         {
             const size_t nameLen = strlen(assemblyString);
-            CacheEntry entry{};
-            if (nameLen < sizeof(entry.Name))
+            if (nameLen < sizeof(CacheEntry::Name))
             {
-                memcpy(entry.Name, assemblyString, nameLen + 1);
-                entry.Assembly = loaded;
-
                 ::AcquireSRWLockExclusive(&s_Lock);
-                s_Cache.Insert(keyHash, entry);
+                if (CacheEntry* existing = s_Cache.Get(keyHash); existing != nullptr && existing->Assembly != nullptr && strcmp(existing->Name, assemblyString) == 0)
+                {
+                    loaded = existing->Assembly;
+                }
+                else
+                {
+                    (void)uvm_gchandle_new(reinterpret_cast<UvmObject*>(loaded), false);
+                    CacheEntry entry{};
+                    memcpy(entry.Name, assemblyString, nameLen + 1);
+                    entry.Assembly = loaded;
+                    s_Cache.Insert(keyHash, entry);
+                }
                 ::ReleaseSRWLockExclusive(&s_Lock);
             }
         }
@@ -866,6 +873,8 @@ namespace System
         return s_Vector;
     }
 
+    static std::atomic<bool> s_MetadataResolved{ false };
+
     void HandleMetadataRequests()
     {
         for (TypeRequest& request : GetTypeRequests())
@@ -886,10 +895,24 @@ namespace System
             field.GetStaticValue(&rawVal);
             request.Out->Value = static_cast<uint32_t>(rawVal);
         }
+
+        s_MetadataResolved.store(true, std::memory_order_release);
+        GetTypeRequests().ClearFree();
+        GetMethodRequests().ClearFree();
+        GetMethodWrapperRequests().ClearFree();
+        GetFieldOffsetRequests().ClearFree();
+        GetStaticFieldRequests().ClearFree();
+        GetEnumRequests().ClearFree();
     }
 
     TypeRequest& RequestType(const char* assembly, const char* namespaze, const char* name)
     {
+        if (s_MetadataResolved.load(std::memory_order_acquire))
+        {
+            thread_local TypeRequest t_Immediate{};
+            t_Immediate = TypeRequest{ .Assembly = assembly, .Namespace = namespaze, .Name = name, .Out = nullptr };
+            return t_Immediate;
+        }
         auto& requests = GetTypeRequests();
         requests.PushBack(TypeRequest{.Assembly = assembly,
             .Namespace = namespaze, 
@@ -899,6 +922,12 @@ namespace System
 
     MethodRequest& RequestMethod(System::Type& type, const char* name, const char* sig)
     {
+        if (s_MetadataResolved.load(std::memory_order_acquire))
+        {
+            thread_local MethodRequest t_Immediate{};
+            t_Immediate = MethodRequest{ .Type = &type, .Name = name, .Sig = sig, .Out = nullptr };
+            return t_Immediate;
+        }
         auto& requests = GetMethodRequests();
         requests.PushBack(MethodRequest{.Type = &type,
             .Name = name,
@@ -908,7 +937,13 @@ namespace System
 
     MethodWrapperRequest& RequestMethodWrapper(System::Type& type, const char* name, const char* sig, int flags)
     {
-        auto& requests = GetMethodWrapperRequests();//!
+        if (s_MetadataResolved.load(std::memory_order_acquire))
+        {
+            thread_local MethodWrapperRequest t_Immediate{};
+            t_Immediate = MethodWrapperRequest{ .Type = &type, .Name = name, .Sig = sig, .Flags = flags, .Out = nullptr };
+            return t_Immediate;
+        }
+        auto& requests = GetMethodWrapperRequests();
         requests.PushBack(MethodWrapperRequest{.Type = &type,
             .Name = name,
             .Sig = sig,
@@ -918,6 +953,12 @@ namespace System
 
     FieldOffsetRequest& RequestFieldOffset(System::Type& type, const char* name)
     {
+        if (s_MetadataResolved.load(std::memory_order_acquire))
+        {
+            thread_local FieldOffsetRequest t_Immediate{};
+            t_Immediate = FieldOffsetRequest{ .Type = &type, .Name = name, .Out = nullptr };
+            return t_Immediate;
+        }
         auto& requests = GetFieldOffsetRequests();
         requests.PushBack(FieldOffsetRequest{.Type = &type,
             .Name = name});
@@ -926,6 +967,12 @@ namespace System
 
     StaticFieldRequest& RequestStaticField(System::Type& type, const char* name)
     {
+        if (s_MetadataResolved.load(std::memory_order_acquire))
+        {
+            thread_local StaticFieldRequest t_Immediate{};
+            t_Immediate = StaticFieldRequest{ .Type = &type, .Name = name, .Out = nullptr };
+            return t_Immediate;
+        }
         auto& requests = GetStaticFieldRequests();
         requests.PushBack(StaticFieldRequest{.Type = &type,
             .Name = name});
@@ -934,6 +981,12 @@ namespace System
 
     EnumRequest& RequestEnum(System::Type& type, const char* name)
     {
+        if (s_MetadataResolved.load(std::memory_order_acquire))
+        {
+            thread_local EnumRequest t_Immediate{};
+            t_Immediate = EnumRequest{ .Type = &type, .Name = name, .Out = nullptr };
+            return t_Immediate;
+        }
         auto& requests = GetEnumRequests();
         requests.PushBack(EnumRequest{.Type = &type,
             .Name = name});
@@ -943,32 +996,56 @@ namespace System
 
     Int32::Int32(FieldOffsetRequest& req)
     {
-        req.Out = this;
+        if (s_MetadataResolved.load(std::memory_order_acquire))
+            Value = static_cast<int32_t>(req.Type->GetField(req.Name, true).GetFieldOffset());
+        else
+            req.Out = this;
     }
 
     UInt32::UInt32(EnumRequest& req) 
     { 
-        req.Out = this; 
+        if (s_MetadataResolved.load(std::memory_order_acquire))
+        {
+            System::FieldInfo field = req.Type->GetField(req.Name, true);
+            AOI_ASSERT(field.IsLiteral());
+            uint64_t rawVal = 0;
+            field.GetStaticValue(&rawVal);
+            Value = static_cast<uint32_t>(rawVal);
+        }
+        else
+            req.Out = this;
     }
 
     IntPtr::IntPtr(StaticFieldRequest& req) 
     { 
-        req.Out = this;
+        if (s_MetadataResolved.load(std::memory_order_acquire))
+            Value = req.Type->GetField(req.Name, true).GetStaticAddress();
+        else
+            req.Out = this;
     }
 
     Type::Type(System::TypeRequest& req) : Object(null) 
     { 
-        req.Out = this;
+        if (s_MetadataResolved.load(std::memory_order_acquire))
+            *this = System::Type::GetType(req.Assembly, req.Namespace, req.Name, true);
+        else
+            req.Out = this;
     }
 
     MethodInfo::MethodInfo(MethodRequest& req) : Object(null) 
     { 
-        req.Out = this; 
+        if (s_MetadataResolved.load(std::memory_order_acquire))
+            *this = req.Type->GetMethod(req.Name, req.Sig, true);
+        else
+            req.Out = this;
     }
 
     MethodInfoWrapper::MethodInfoWrapper(MethodWrapperRequest& req) 
     { 
-        req.Out = this; 
+        if (s_MetadataResolved.load(std::memory_order_acquire))
+            *this = req.Type->GetMethod(req.Name, req.Sig, true).Wrap(req.Flags);
+        else
+            req.Out = this;
     }
 }
 

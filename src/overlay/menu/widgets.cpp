@@ -24,10 +24,10 @@ namespace Aoi::Menu
         constexpr Aoi::Gui::Color ActiveColor = 0x2B69FFFF;
         constexpr Aoi::Gui::Color HeaderColor = Aoi::Gui::Color::White;
 
-        #define DESC_FONT   Overlay::GetFonts().SemiBold
-        #define MAIN_FONT   Overlay::GetFonts().Bold
-        #define HEADER_FONT Overlay::GetFonts().ExtraBold
-        #define ICONS_FONT  Overlay::GetFonts().Icons
+        inline Aoi::Gui::FontHandle DescFont()   { return Overlay::GetFonts().SemiBold; }
+        inline Aoi::Gui::FontHandle MainFont()   { return Overlay::GetFonts().Bold; }
+        inline Aoi::Gui::FontHandle HeaderFont() { return Overlay::GetFonts().ExtraBold; }
+        inline Aoi::Gui::FontHandle IconsFont()  { return Overlay::GetFonts().Icons; }
 
         constexpr Aoi::Vector2 ToggleSize = {35.f, 20.f};
         constexpr float SettingBtnSize = 16.f;
@@ -50,22 +50,22 @@ namespace Aoi::Menu
 
     void MainLabel(Aoi::WStringView text)
     {
-        Label(MAIN_FONT, text, Theme::MainFontSize * Aoi::Gui::G.ScaleFactor, Theme::MainCol);
+        Label(Theme::MainFont(), text, Theme::MainFontSize * Aoi::Gui::G.ScaleFactor, Theme::MainCol);
     }
 
     void MainLabel(Aoi::WStringView text, const Aoi::Gui::Color& col)
     {
-        Label(MAIN_FONT, text, Theme::MainFontSize * Aoi::Gui::G.ScaleFactor, col);
+        Label(Theme::MainFont(), text, Theme::MainFontSize * Aoi::Gui::G.ScaleFactor, col);
     }
 
     Aoi::Vector2 CalcMainLabelSize(Aoi::WStringView text)
     {
-        return Aoi::Gui::CalcTextSize(MAIN_FONT, text, Aoi::Gui::Scale(Theme::MainFontSize));
+        return Aoi::Gui::CalcTextSize(Theme::MainFont(), text, Aoi::Gui::Scale(Theme::MainFontSize));
     }
 
     void DescLabel(Aoi::WStringView text)
     {
-        Label(DESC_FONT, text, Theme::DescFontSize * Aoi::Gui::G.ScaleFactor, Theme::DescColor);
+        Label(Theme::DescFont(), text, Theme::DescFontSize * Aoi::Gui::G.ScaleFactor, Theme::DescColor);
     }
 
     void LabelAlignedByH(Aoi::Gui::FontHandle hFont, Aoi::WStringView label, float fontH, const Aoi::Gui::Color& col, float h)
@@ -83,7 +83,7 @@ namespace Aoi::Menu
 
     void MainLabelAlignedByH(Aoi::WStringView label, float h)
     {
-        LabelAlignedByH(MAIN_FONT, label, Aoi::Gui::Scale(Theme::MainFontSize), Theme::MainCol, h);
+        LabelAlignedByH(Theme::MainFont(), label, Aoi::Gui::Scale(Theme::MainFontSize), Theme::MainCol, h);
     }
 
     void BeginWindow()
@@ -166,7 +166,7 @@ namespace Aoi::Menu
     {
         Aoi::Gui::BeginVertical();
         {
-            Label(HEADER_FONT, text, Aoi::Gui::Scale(Theme::TitleFontSize), Theme::HeaderColor);
+            Label(Theme::HeaderFont(), text, Aoi::Gui::Scale(Theme::TitleFontSize), Theme::HeaderColor);
             if (!desc.Empty())
                 DescLabel(desc);
         }
@@ -176,7 +176,7 @@ namespace Aoi::Menu
     bool SettingsBtn(size_t id, bool disabled)
     {
         const float h = Theme::SettingBtnSize * Aoi::Gui::G.ScaleFactor;
-        const Aoi::Vector2 size = Aoi::Gui::CalcTextSize(ICONS_FONT, L"\uF013", h);
+        const Aoi::Vector2 size = Aoi::Gui::CalcTextSize(Theme::IconsFont(), L"\uF013", h);
         const Aoi::Rect bounds = Aoi::Rect::FromPosSize(Aoi::Gui::GetCursorPos(), size);
 
         Aoi::Gui::PlaceItem(size);
@@ -199,7 +199,7 @@ namespace Aoi::Menu
             state.Elapse(-deltaTime, 0.1f);
 
         Aoi::uint8 c = active ? 0xB5 : Aoi::Lerp(0xC2, 0xFF, state.Progress);
-        Aoi::Gui::DrawString(ICONS_FONT, L"\uF013", bounds.Min, h, {.Color = Aoi::Gui::Color(c, c, c, 0xFF)});
+        Aoi::Gui::DrawString(Theme::IconsFont(), L"\uF013", bounds.Min, h, {.Color = Aoi::Gui::Color(c, c, c, 0xFF)});
 
         return !disabled && Aoi::Gui::IsItemClicked(id);
     }
@@ -277,7 +277,7 @@ namespace Aoi::Menu
         {
             Aoi::Gui::BeginHorizontal(px8);
             {
-                LabelAlignedByH(MAIN_FONT, text, Aoi::Gui::Scale(Theme::MainFontSize), Theme::MainCol, toggleSize.Y);
+                LabelAlignedByH(Theme::MainFont(), text, Aoi::Gui::Scale(Theme::MainFontSize), Theme::MainCol, toggleSize.Y);
                 float space = Aoi::Gui::GetContentRegionAvail().X - toggleSize.X;
 
                 if (params.SettingsId != 0)
@@ -318,14 +318,14 @@ namespace Aoi::Menu
         const float fontH = Theme::DescFontSize * Aoi::Gui::G.ScaleFactor;
         const Aoi::Vector2 padding = {12_px, 5_px};
 
-        const Aoi::Vector2 textSize = Aoi::Gui::CalcTextSize(MAIN_FONT, label, fontH);
+        const Aoi::Vector2 textSize = Aoi::Gui::CalcTextSize(Theme::MainFont(), label, fontH);
         return textSize + padding * 2.f;
     }
 
     float CalcButtonHeight()
     {
         const float fontH = Theme::DescFontSize * Aoi::Gui::G.ScaleFactor;
-        return Aoi::Gui::GetFontLineHeight(MAIN_FONT, fontH) + 5_px * 2.f;
+        return Aoi::Gui::GetFontLineHeight(Theme::MainFont(), fontH) + 5_px * 2.f;
     }
 
     bool Button(size_t id, Aoi::WStringView label, Aoi::WStringView desc, const ButtonParams& params)
@@ -333,10 +333,10 @@ namespace Aoi::Menu
         const float fontH = Theme::DescFontSize * Aoi::Gui::G.ScaleFactor;
         const Aoi::Vector2 padding = {12_px, 5_px};
 
-        const Aoi::Vector2 textSize = Aoi::Gui::CalcTextSize(MAIN_FONT, label, fontH);
+        const Aoi::Vector2 textSize = Aoi::Gui::CalcTextSize(Theme::MainFont(), label, fontH);
         Aoi::Vector2 descSize{};
         if (!desc.Empty())
-            descSize = Aoi::Gui::CalcTextSize(DESC_FONT, desc, fontH);
+            descSize = Aoi::Gui::CalcTextSize(Theme::DescFont(), desc, fontH);
 
         const float contentW = Aoi::Max(textSize.X, descSize.X) + padding.X * 2.f;
         const Aoi::Vector2 btnSize = {Aoi::Max(contentW, params.MinW), textSize.Y + padding.Y * 2.f};
@@ -381,13 +381,13 @@ namespace Aoi::Menu
             state.Elapse(-deltaTime, 0.1f);
 
         Aoi::Gui::DrawRect(bounds.Min, bounds.Max, {.FillColor = bg, .Rounding = 5_px});
-        Aoi::Gui::DrawString(MAIN_FONT, label, bounds.Min + (btnSize - textSize) / 2.f, fontH, {.Color = fg});
+        Aoi::Gui::DrawString(Theme::MainFont(), label, bounds.Min + (btnSize - textSize) / 2.f, fontH, {.Color = fg});
         if (!desc.Empty())
         {
             Aoi::Vector2 descPos;
             descPos.X = bounds.Min.X + (btnSize.X - descSize.X) / 2.f;
             descPos.Y = bounds.Min.Y + btnSize.Y - padding.Y;
-            Aoi::Gui::DrawString(DESC_FONT, desc, descPos, fontH, {.Color = Theme::DescColor});
+            Aoi::Gui::DrawString(Theme::DescFont(), desc, descPos, fontH, {.Color = Theme::DescColor});
         }
 
         if (!params.Enabled)
@@ -414,12 +414,12 @@ namespace Aoi::Menu
     bool TabButton(size_t id, Aoi::WStringView text, Aoi::char16 icon16, bool active)
     {
         const float fontSize = Aoi::Gui::Scale(Theme::MainFontSize);
-        const float iconHeight = Aoi::Gui::GetFontLineHeight(MAIN_FONT, fontSize);
+        const float iconHeight = Aoi::Gui::GetFontLineHeight(Theme::MainFont(), fontSize);
         const Aoi::Vector2 padding = {12_px, 7_px};
 
         Aoi::Vector2 btnSize;
         btnSize.X = Aoi::Gui::GetContentRegionAvail().X;
-        btnSize.Y = Aoi::Gui::GetFontLineHeight(MAIN_FONT, fontSize) + padding.Y * 2.f;
+        btnSize.Y = iconHeight + padding.Y * 2.f;
 
         Aoi::Rect btnBounds;
         btnBounds.Min = Aoi::Gui::GetCursorPos();
@@ -453,13 +453,12 @@ namespace Aoi::Menu
         Aoi::Vector2 posCursor = btnBounds.Min;
         posCursor.Y += (btnSize.Y - iconHeight) / 2.f;
         posCursor.X += padding.X;
-        Aoi::Gui::DrawString(ICONS_FONT, icon, posCursor, iconHeight, {.Color = labelColor});
+        Aoi::Gui::DrawString(Theme::IconsFont(), icon, posCursor, iconHeight, {.Color = labelColor});
 
-        const float capHeight = Aoi::Gui::GetFontCapHeight(MAIN_FONT, fontSize);
-        const Aoi::Vector2 labelSize = Aoi::Gui::CalcTextSize(MAIN_FONT, text, fontSize);
+        const float capHeight = Aoi::Gui::GetFontCapHeight(Theme::MainFont(), fontSize);
         posCursor.X += 18_px + padding.X;
-        posCursor.Y += (iconHeight - capHeight) / 2.f - (Aoi::Gui::GetFontAscent(MAIN_FONT, fontSize) - capHeight);
-        Aoi::Gui::DrawString(MAIN_FONT, text, posCursor, fontSize, {.Color = active ? 0xF0F2F5FF : 0xE4E7E9FF});
+        posCursor.Y += (iconHeight - capHeight) / 2.f - (Aoi::Gui::GetFontAscent(Theme::MainFont(), fontSize) - capHeight);
+        Aoi::Gui::DrawString(Theme::MainFont(), text, posCursor, fontSize, {.Color = active ? 0xF0F2F5FF : 0xE4E7E9FF});
 
         return Aoi::Gui::IsItemClicked(id);
     }
@@ -477,6 +476,12 @@ namespace Aoi::Menu
 
         Aoi::Vector<bool> g_PanelSkipStack;
         Aoi::Vector<bool> g_ModalSkipStack;
+    }
+
+    void ResetWidgetFrameState()
+    {
+        g_PanelSkipStack.Clear();
+        g_ModalSkipStack.Clear();
     }
 
     void BeginPanel(size_t id)
@@ -581,7 +586,7 @@ namespace Aoi::Menu
         const Aoi::Vector2 padding = {12_px, 5_px};
         const float iconGap = padding.X * 0.5f;
 
-        const Aoi::Vector2 textSize = Aoi::Gui::CalcTextSize(MAIN_FONT, text, fontH);
+        const Aoi::Vector2 textSize = Aoi::Gui::CalcTextSize(Theme::MainFont(), text, fontH);
         Aoi::Vector2 btnSize = textSize + padding * 2.f;
 
         Aoi::Rect bounds; 
@@ -632,7 +637,7 @@ namespace Aoi::Menu
 
             drawPos.X = iconBR.X + iconGap;
         }
-        Aoi::Gui::DrawString(MAIN_FONT, text, drawPos, fontH, {.Color = fg});
+        Aoi::Gui::DrawString(Theme::MainFont(), text, drawPos, fontH, {.Color = fg});
 
         if (params.Disabled)
             Aoi::Gui::DrawRect(bounds.Min, bounds.Max, {.FillColor = Theme::DisabledMaskCol});
@@ -644,7 +649,7 @@ namespace Aoi::Menu
     {
         const float fontH = Theme::DescFontSize * Aoi::Gui::G.ScaleFactor;
         const Aoi::Vector2 padding = {12_px, 5_px};
-        const float textH = Aoi::Gui::GetFontLineHeight(MAIN_FONT, fontH);
+        const float textH = Aoi::Gui::GetFontLineHeight(Theme::MainFont(), fontH);
 
         const Aoi::Vector2 size = {w, textH + padding.Y * 2.f};
         Aoi::Rect bounds; bounds.Min = Aoi::Gui::GetCursorPos(); bounds.Max = bounds.Min + size;
@@ -659,7 +664,7 @@ namespace Aoi::Menu
         ButtonBeh(id, bg, fg);
 
         Aoi::Gui::DrawRect(bounds.Min, bounds.Max, {.FillColor = bg, .Rounding = 5_px});
-        Aoi::Gui::DrawString(MAIN_FONT, preview, bounds.Min + padding, fontH, {.Color = fg});
+        Aoi::Gui::DrawString(Theme::MainFont(), preview, bounds.Min + padding, fontH, {.Color = fg});
 
         const Aoi::Vector2 arrowSize = padding;
         Aoi::Vector2 arrowPos;
@@ -807,11 +812,11 @@ namespace Aoi::Menu
         float markSpacing = 0.f;
         if (selected)
         {
-            markSize = Aoi::Gui::CalcTextSize(ICONS_FONT, L"\uF00C", markH);
+            markSize = Aoi::Gui::CalcTextSize(Theme::IconsFont(), L"\uF00C", markH);
             markSpacing = padding.X;
         }
 
-        const Aoi::Vector2 textSize = Aoi::Gui::CalcTextSize(MAIN_FONT, label, fontH);
+        const Aoi::Vector2 textSize = Aoi::Gui::CalcTextSize(Theme::MainFont(), label, fontH);
         const Aoi::Vector2 btnSize = {Aoi::Max(textSize.X + padding.X * 2.f + markSpacing + markSize.X, params.MinW), textSize.Y + padding.Y * 2.f};
 
         Aoi::Rect bounds;
@@ -842,11 +847,11 @@ namespace Aoi::Menu
             Aoi::Gui::SetMouseIcon(Aoi::Gui::MouseIcon_Hand);
 
         Aoi::Gui::DrawRect(bounds.Min, bounds.Max, {.FillColor = bg, .Rounding = params.R});
-        Aoi::Gui::DrawString(MAIN_FONT, label, bounds.Min + padding, fontH, {.Color = fg});
+        Aoi::Gui::DrawString(Theme::MainFont(), label, bounds.Min + padding, fontH, {.Color = fg});
         if (selected)
         {
             Aoi::Vector2 pos = {bounds.Max.X - padding.X - markSize.X, bounds.Min.Y + (btnSize.Y - markSize.Y) / 2.f};
-            Aoi::Gui::DrawString(ICONS_FONT, L"\uF00C", pos, markH, {.Color = 0xFFFFFFFF});
+            Aoi::Gui::DrawString(Theme::IconsFont(), L"\uF00C", pos, markH, {.Color = 0xFFFFFFFF});
         }
 
         if (params.Disabled)
@@ -868,7 +873,7 @@ namespace Aoi::Menu
         const float fontH = Theme::DescFontSize * Aoi::Gui::G.ScaleFactor;
         const Aoi::Vector2 padding = {8_px, 3_px};
 
-        const Aoi::Vector2 textSize = Aoi::Gui::CalcTextSize(MAIN_FONT, label, fontH);
+        const Aoi::Vector2 textSize = Aoi::Gui::CalcTextSize(Theme::MainFont(), label, fontH);
         const Aoi::Vector2 btnSize = textSize + padding * 2.f;
         return btnSize;
     }
@@ -878,7 +883,7 @@ namespace Aoi::Menu
         const float fontH = Theme::DescFontSize * Aoi::Gui::G.ScaleFactor;
         const Aoi::Vector2 padding = {8_px, 3_px};
 
-        const Aoi::Vector2 textSize = Aoi::Gui::CalcTextSize(MAIN_FONT, label, fontH);
+        const Aoi::Vector2 textSize = Aoi::Gui::CalcTextSize(Theme::MainFont(), label, fontH);
         const Aoi::Vector2 btnSize = textSize + padding * 2.f;
 
         Aoi::Rect bounds;
@@ -919,7 +924,7 @@ namespace Aoi::Menu
             state.Elapse(-deltaTime, 0.1f);
 
         Aoi::Gui::DrawRect(bounds.Min, bounds.Max, {.FillColor = bg, .Rounding = 5_px});
-        Aoi::Gui::DrawString(MAIN_FONT, label, bounds.Min + (btnSize - textSize) / 2.f, fontH, {.Color = fg});
+        Aoi::Gui::DrawString(Theme::MainFont(), label, bounds.Min + (btnSize - textSize) / 2.f, fontH, {.Color = fg});
 
         if (!enabled)
             Aoi::Gui::DrawRect(bounds.Min, bounds.Max, {.FillColor = Theme::DisabledMaskCol});
@@ -927,13 +932,10 @@ namespace Aoi::Menu
         return enabled && Aoi::Gui::IsItemPressedRepeat(id);
     }
 
-    bool Hotkey(size_t id, int& key, bool allowUnbind)
+    static bool HotkeyImpl(size_t id, int& key, bool allowUnbind, Aoi::WStringView keyName, const Aoi::Vector2& textSize)
     {
         const float fontH = Theme::DescFontSize * Aoi::Gui::G.ScaleFactor;
         const Aoi::Vector2 padding = {8_px, 4_px};
-
-        Aoi::WStringView keyName = Aoi::Gui::GetKeyName(key);
-        const Aoi::Vector2 textSize = Aoi::Gui::CalcTextSize(MAIN_FONT, keyName, fontH);
         const Aoi::Vector2 btnSize = textSize + padding * 2.f;
 
         Aoi::Rect bounds;
@@ -1002,28 +1004,37 @@ namespace Aoi::Menu
             Aoi::Gui::DrawRect(bounds.Min - Aoi::Vector2(px1, px1), bounds.Max + Aoi::Vector2(px1, px1), { .FillColor = 0x181818FF, .Rounding = px5 });
         }
         Aoi::Gui::DrawRect(bounds.Min, bounds.Max, {.FillColor = 0x282828FF, .Rounding = px5});
-        Aoi::Gui::DrawString(MAIN_FONT, keyName, bounds.Min + padding, fontH, {.Color = Theme::MainCol});
+        Aoi::Gui::DrawString(Theme::MainFont(), keyName, bounds.Min + padding, fontH, {.Color = Theme::MainCol});
 
-        Aoi::Gui::DrawString(ICONS_FONT, L"\uf11c", bounds.Max - Aoi::Vector2(8_px, 8_px), Theme::DescFontSize * Aoi::Gui::G.ScaleFactor, {.Color = Theme::DescColor});
+        Aoi::Gui::DrawString(Theme::IconsFont(), L"\uf11c", bounds.Max - Aoi::Vector2(8_px, 8_px), fontH, {.Color = Theme::DescColor});
 
         return changed;
+    }
+
+    bool Hotkey(size_t id, int& key, bool allowUnbind)
+    {
+        const float fontH = Theme::DescFontSize * Aoi::Gui::G.ScaleFactor;
+        const Aoi::WStringView keyName = Aoi::Gui::GetKeyName(static_cast<Aoi::uint8>(key));
+        const Aoi::Vector2 textSize = Aoi::Gui::CalcTextSize(Theme::MainFont(), keyName, fontH);
+        return HotkeyImpl(id, key, allowUnbind, keyName, textSize);
     }
 
     bool HotkeyEx(size_t id, int& key, Aoi::WStringView label, Aoi::WStringView desc, bool allowUnbind)
     {
         const float fontH = Theme::DescFontSize * Aoi::Gui::G.ScaleFactor;
         const Aoi::Vector2 padding = {8_px, 4_px};
-        const Aoi::Vector2 textSize = Aoi::Gui::CalcTextSize(MAIN_FONT, Aoi::Gui::GetKeyName(key), fontH);
-        Aoi::Vector2 btnSize = textSize + padding * 2.f;
+        const Aoi::WStringView keyName = Aoi::Gui::GetKeyName(static_cast<Aoi::uint8>(key));
+        const Aoi::Vector2 textSize = Aoi::Gui::CalcTextSize(Theme::MainFont(), keyName, fontH);
+        const Aoi::Vector2 btnSize = textSize + padding * 2.f;
 
         Aoi::Gui::BeginVertical();
         Aoi::Gui::BeginHorizontal();
-        LabelAlignedByH(MAIN_FONT, label, Aoi::Gui::Scale(Theme::MainFontSize), Theme::MainCol, btnSize.Y);
+        LabelAlignedByH(Theme::MainFont(), label, Aoi::Gui::Scale(Theme::MainFontSize), Theme::MainCol, btnSize.Y);
         Aoi::Gui::Space(Aoi::Gui::GetContentRegionAvail().X - btnSize.X);
-        bool changed = Hotkey(id, key, allowUnbind);
+        bool changed = HotkeyImpl(id, key, allowUnbind, keyName, textSize);
         Aoi::Gui::EndHorizontal();
         if (!desc.Empty())
-            Label(DESC_FONT, desc, Aoi::Gui::Scale(Theme::DescFontSize), Theme::DescColor);
+            Label(Theme::DescFont(), desc, Aoi::Gui::Scale(Theme::DescFontSize), Theme::DescColor);
         Aoi::Gui::EndVertical();
         return changed;
     }
@@ -1062,7 +1073,7 @@ namespace Aoi::Menu
             Aoi::Gui::PlaceItem(boxBounds.GetSize());
             const bool boxVisible = Aoi::Gui::IsItemVisible(boxBounds);
 
-            LabelAlignedByH(MAIN_FONT, text, Theme::DescFontSize * Aoi::Gui::G.ScaleFactor, Aoi::Gui::Color(val ? 0xB0B0B0FF : 0x8D8D8DFF), size);
+            LabelAlignedByH(Theme::MainFont(), text, Theme::DescFontSize * Aoi::Gui::G.ScaleFactor, Aoi::Gui::Color(val ? 0xB0B0B0FF : 0x8D8D8DFF), size);
 
             const Aoi::Rect rowBounds = Aoi::Gui::GetLayoutBounds();
             if (Aoi::Gui::IsItemVisible(rowBounds))

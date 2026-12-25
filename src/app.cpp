@@ -83,6 +83,8 @@ namespace Aoi::App
         void AbortInitialization()
         {
             Hooks::DisableAll();
+            InputHooks::Shutdown();
+            GraphicsHooks::Shutdown();
             Aoi::CloseLogFile(g_Logger);
         }
 
@@ -233,7 +235,7 @@ namespace Aoi::App
         if (IsKnownHelperProcess())
             return false;
 
-        if (!WaitForUnityProcess(3000))
+        if (!WaitForUnityProcess(10000))
             return false;
 
         HMODULE pinnedModule = nullptr;
@@ -256,6 +258,13 @@ namespace Aoi::App
 
         Aoi::Unity::Initialize(&g_Logger);
 
+        if (!GameHooks::InstallGameHooks())
+        {
+            Aoi::LogError(g_Logger, L"Game hook installation failed; disabling Aoi");
+            AbortInitialization();
+            return true;
+        }
+
         if (!InputHooks::Install())
         {
             Aoi::LogError(g_Logger, L"Input hook installation failed; disabling Aoi");
@@ -264,7 +273,8 @@ namespace Aoi::App
         }
 
         if (!WaitUntil(kTimeoutMs, L"Timed out waiting for DirectX (d3d11.dll / d3d12.dll); disabling Aoi",
-            [] { return ::GetModuleHandleW(L"d3d11.dll") != nullptr || ::GetModuleHandleW(L"d3d12.dll") != nullptr; }))
+            [] { return ::GetModuleHandleW(L"dxgi.dll") != nullptr &&
+                        (::GetModuleHandleW(L"d3d11.dll") != nullptr || ::GetModuleHandleW(L"d3d12.dll") != nullptr); }))
         {
             if (::GetModuleHandleW(L"vulkan-1.dll") != nullptr)
                 Aoi::LogError(g_Logger, L"Detected vulkan-1.dll; Aoi currently supports DirectX 11 / DirectX 12 only");
@@ -275,13 +285,6 @@ namespace Aoi::App
         if (!GraphicsHooks::Install())
         {
             Aoi::LogError(g_Logger, L"Graphics hook installation failed; disabling Aoi");
-            AbortInitialization();
-            return true;
-        }
-
-        if (!GameHooks::InstallGameHooks())
-        {
-            Aoi::LogError(g_Logger, L"Game hook installation failed; disabling Aoi");
             AbortInitialization();
             return true;
         }

@@ -1,0 +1,203 @@
+cbuffer vertexBuffer : register(b0)
+{
+    float4x4 ProjectionMatrix;
+};
+
+struct VS_INPUT
+{
+    float4 params14 : PARAMS0;
+    float4 params58 : PARAMS1;
+    float  param9   : PARAM0;
+
+    float4 color1   : COLOR0;
+    float4 color2   : COLOR1;
+
+    float2 sincos   : SINCOS0;
+    uint   type     : TYPE0;
+};
+
+struct VS_OUTPUT
+{
+    float4 pos : SV_POSITION;
+
+    nointerpolation float4 params14 : PARAMS0;
+    nointerpolation float4 params58 : PARAMS1;
+    nointerpolation float  param9   : PARAM0;
+    nointerpolation float4 color1   : COLOR0;
+    nointerpolation float4 color2   : COLOR1;
+    nointerpolation float2 sincos   : SINCOS0;
+    nointerpolation uint   type     : TYPE0;
+
+    float2 pixPos : TEXCOORD0;
+    float2 uv     : TEXCOORD1;
+};
+
+float2 safeNormalize(float2 v, float2 fallback)
+{
+    float lenSq = dot(v, v);
+    return (lenSq > 1e-10) ? (v * rsqrt(lenSq)) : fallback;
+}
+
+float2 rotate(float2 p, float2 c, float2 sc)
+{
+    float2 d = p - c;
+    return c + float2(
+        d.x * sc.y + d.y * sc.x,
+       -d.x * sc.x + d.y * sc.y
+    );
+}
+
+float2 calcEllipse(VS_INPUT input, uint vertId)
+{
+    float2 center = input.params14.xy;
+    float2 r = input.params14.zw + 1.0;
+
+    float2 tl = rotate(center - r, center, input.sincos);
+    float2 tr = rotate(float2(center.x + r.x, center.y - r.y), center, input.sincos);
+    float2 br = rotate(center + r, center, input.sincos);
+    float2 bl = rotate(float2(center.x - r.x, center.y + r.y), center, input.sincos);
+
+    float2 rotated[6] = { tl, tr, bl, bl, tr, br };
+    return rotated[vertId];
+}
+
+float2 calcRect(VS_INPUT input, uint vertId)
+{
+    float2 tl = input.params14.xy - 1.0;
+    float2 br = input.params14.zw + 1.0;
+
+    float2 center = (tl + br) * 0.5;
+    float2 tr = rotate(float2(br.x, tl.y), center, input.sincos);
+    float2 bl = rotate(float2(tl.x, br.y), center, input.sincos);
+    tl = rotate(tl, center, input.sincos);
+    br = rotate(br, center, input.sincos);
+
+    float2 rotated[6] = { tl, tr, bl, bl, tr, br };
+    return rotated[vertId];
+}
+
+float2 calcGlyphRect(VS_INPUT input, uint vertId)
+{
+    float2 tl = input.params14.xy;
+    float2 br = input.params14.zw;
+
+    float2 center = (tl + br) * 0.5;
+    float2 tr = rotate(float2(br.x, tl.y), center, input.sincos);
+    float2 bl = rotate(float2(tl.x, br.y), center, input.sincos);
+    tl = rotate(tl, center, input.sincos);
+    br = rotate(br, center, input.sincos);
+
+    float2 rotated[6] = { tl, tr, bl, bl, tr, br };
+    return rotated[vertId];
+}
+
+float2 calcTriangle(VS_INPUT input, uint vertId)
+{
+    float2 a = input.params14.xy;
+    float2 b = input.params14.zw;
+    float2 c = input.params58.xy;
+    float th = input.params58.z;
+    float padding = th + 2.0;
+
+    float2 center = (a + b + c) / 3.0;
+    a = rotate(a, center, input.sincos);
+    b = rotate(b, center, input.sincos);
+    c = rotate(c, center, input.sincos);
+
+    // Emit degenerate second triangle for vertices 3..5 (DrawInstanced uses 6 vertices).
+    if (vertId >= 3)
+        return a;
+
+    float2 p[3] = { a, b, c };
+    float2 current = p[vertId];
+
+    float2 prev = p[(vertId + 2) % 3];
+    float2 next = p[(vertId + 1) % 3];
+
+    float2 dir1 = safeNormalize(current - prev, float2(1.0, 0.0));
+    float2 dir2 = safeNormalize(current - next, float2(0.0, 1.0));
+    float2 outDir = safeNormalize(dir1 + dir2, dir1);
+
+    float cosA = clamp(dot(dir1, dir2), -1.0, 1.0);
+    float sinHalfA = sqrt(max(0.0, (1.0 - cosA) * 0.5));
+    float expandDist = padding / max(0.1, sinHalfA);
+
+    return current + outDir * expandDist;
+}
+
+float2 calcLine(VS_INPUT input, uint vertId)
+{
+    float2 a = input.params14.xy;
+    float2 b = input.params14.zw;
+    float th = input.params58.x;
+
+    float2 center = (a + b) * 0.5;
+    a = rotate(a, center, input.sincos);
+    b = rotate(b, center, input.sincos);
+
+    float2 dir = safeNormalize(b - a, float2(1.0, 0.0));
+    float halfExtent = (th + 2.0) * 0.5;
+    float2 normal = float2(-dir.y, dir.x) * halfExtent;
+    float2 capExt = dir * halfExtent;
+
+    float2 aExt = a - capExt;
+    float2 bExt = b + capExt;
+
+    float2 tl = aExt - normal;
+    float2 bl = aExt + normal;
+    float2 tr = bExt - normal;
+    float2 br = bExt + normal;
+
+    float2 rotated[6] = { tl, tr, bl, bl, tr, br };
+    return rotated[vertId];
+}
+
+VS_OUTPUT main(VS_INPUT input, uint vertId : SV_VertexID)
+{
+    input.sincos.x = -input.sincos.x;
+
+    VS_OUTPUT output;
+    output.pixPos = float2(0.0, 0.0);
+    output.uv = float2(0.0, 0.0);
+
+    switch (input.type)
+    {
+        case 1:
+            output.pixPos = calcEllipse(input, vertId);
+            break;
+        case 7:
+        {
+            float2 vert_to_uv[6] = { {0,0}, {1,0}, {0,1}, {0,1}, {1,0}, {1,1} };
+            output.uv = lerp(input.params58.xy, input.params58.zw, vert_to_uv[vertId]);
+            output.pixPos = calcGlyphRect(input, vertId);
+            break;
+        }
+        case 5:
+        case 2:
+        {
+            float2 a = input.params14.xy;
+            float2 b = input.params14.zw;
+            input.params14.xy = min(a, b);
+            input.params14.zw = max(a, b);
+            output.pixPos = calcRect(input, vertId);
+            break;
+        }
+        case 3:
+            output.pixPos = calcTriangle(input, vertId);
+            break;
+        case 4:
+            output.pixPos = calcLine(input, vertId);
+            break;
+    }
+
+    output.params14 = input.params14;
+    output.params58 = input.params58;
+    output.param9   = input.param9;
+    output.color1   = input.color1;
+    output.color2   = input.color2;
+    output.sincos   = input.sincos;
+    output.type     = input.type;
+    output.pos      = mul(ProjectionMatrix, float4(output.pixPos, 0.0, 1.0));
+
+    return output;
+}

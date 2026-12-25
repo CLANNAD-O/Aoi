@@ -52,7 +52,6 @@ namespace Aoi::Gui
         WoffLoader* WoffLoader;
         Vector<IDWriteFontFace*> FallbackFaces;
         HashMap<Pair<char16, uint32>, Glyph> Glyphs;
-        HashMap<Pair<char16, char16>, float> Kernings;
 
         float Ascent, Descent, LineHeight, CapHeight;
         float DesignUnitsPerEm;
@@ -63,7 +62,8 @@ namespace Aoi::Gui
     static Font* ResolveFont(FontHandle hFont);
 
     static Layer* FindLayerById(size_t id);
-    void Initialize(Handle hwnd);
+    bool Initialize(Handle hwnd);
+    void DestroyContextLocked();
     static void InitKeyNames();
     static void ProcessWndMsgs(Context& ctx);
     static void ResetLayer(Layer& layer);
@@ -81,33 +81,20 @@ namespace Aoi::Gui
     static SRWLOCK g_ContextLock = SRWLOCK_INIT;
     static SRWLOCK g_WndMsgWriteLock = SRWLOCK_INIT;
     static Aoi::String g_KeyToName[256];
-    static thread_local int t_InternalInputDepth = 0;
-    static thread_local bool t_FrameLockHeld = false;
 
     void LockContextShared()      { ::AcquireSRWLockShared(&g_ContextLock); }
     void UnlockContextShared()    { ::ReleaseSRWLockShared(&g_ContextLock); }
     void LockContextExclusive()   { ::AcquireSRWLockExclusive(&g_ContextLock); }
     void UnlockContextExclusive() { ::ReleaseSRWLockExclusive(&g_ContextLock); }
 
-    static void FlushPendingDestroyTextures()
+    void SetBackBufferSize(uint32 width, uint32 height)
     {
-        if (g_Context == nullptr || g_Context->Backend == nullptr || g_Context->PendingDestroyTextures.Empty())
-            return;
-
-        for (const Texture2D& tex : g_Context->PendingDestroyTextures)
-            g_Context->Backend->DestroyTexture(tex);
-        g_Context->PendingDestroyTextures.Clear();
-    }
-
-    struct InternalInputScope
-    {
-        InternalInputScope()  { ++t_InternalInputDepth; }
-        ~InternalInputScope() { --t_InternalInputDepth; }
-    };
-
-    bool InInternalInputCall()
-    {
-        return t_InternalInputDepth > 0;
+        ScopedContextSharedLock lock;
+        if (g_Context != nullptr)
+        {
+            const uint64 packed = static_cast<uint64>(width) | (static_cast<uint64>(height) << 32);
+            g_Context->BackBufferSizePacked.store(packed, std::memory_order_release);
+        }
     }
 
     void RefreshViewportScale()
@@ -117,42 +104,10 @@ namespace Aoi::Gui
             g_Context->ScaleDirty.store(true, std::memory_order_release);
     }
 
-    FrameScope::FrameScope()
-    {
-        BeginFrame();
-        m_Active = t_FrameLockHeld;
-    }
-
-    FrameScope::~FrameScope()
-    {
-        if (t_FrameLockHeld)
-        {
-            FlushPendingDestroyTextures();
-            t_FrameLockHeld = false;
-            UnlockContextShared();
-        }
-    }
-
     void BeginFrame()
     {
-        AOI_ASSERT(!t_FrameLockHeld && "Nested BeginFrame() call");
-        LockContextShared();
-
-        bool commitLock = false;
-        struct RollbackGuard
-        {
-            bool& Commit;
-            ~RollbackGuard()
-            {
-                if (!Commit)
-                    UnlockContextShared();
-            }
-        } rollback{ commitLock };
-
         if (g_Context == nullptr)
             return;
-
-        FlushPendingDestroyTextures();
 
         {
             Timer& timer = g_Context->Timer;
@@ -160,7 +115,9 @@ namespace Aoi::Gui
             int64 totalTicksThisFrame = 0;
             ::QueryPerformanceCounter((LARGE_INTEGER*)&totalTicksThisFrame);
 
-            timer.DeltaTime = (float)(totalTicksThisFrame - timer.TotalTicksLastFrame) / timer.TicksPerSecond;
+            const int64 deltaTicks = Max<int64>(0, totalTicksThisFrame - timer.TotalTicksLastFrame);
+            const float rawDelta = (timer.TicksPerSecond > 0) ? (static_cast<float>(deltaTicks) / static_cast<float>(timer.TicksPerSecond)) : 0.f;
+            timer.DeltaTime = Clamp(rawDelta, 0.f, 0.25f);
             timer.Time += timer.DeltaTime;
             timer.TotalTicksLastFrame = totalTicksThisFrame;
 
@@ -257,25 +214,10 @@ namespace Aoi::Gui
             G.ViewportSize = g_Context->Viewport.Size;
             G.ScaleFactor = g_Context->Viewport.ScaleFactor;
         }
-
-        t_FrameLockHeld = true;
-        commitLock = true;
     }
 
     void EndFrame()
     {
-        if (!t_FrameLockHeld)
-            LockContextShared();
-
-        struct FrameUnlockGuard
-        {
-            ~FrameUnlockGuard()
-            {
-                t_FrameLockHeld = false;
-                UnlockContextShared();
-            }
-        } unlockGuard;
-
         if (g_Context == nullptr)
             return;
 
@@ -297,14 +239,11 @@ namespace Aoi::Gui
             bitmap.DirtyRect.MaxX =  bitmap.DirtyRect.MaxY = 0;
         }
 
-        std::sort(g_Context->Layers.begin(), g_Context->Layers.end(), [](Layer* l1, Layer* l2) { return l1->ZOrder < l2->ZOrder; });
         g_Context->Backend->Render();
-        FlushPendingDestroyTextures();
     }
 
-    void Shutdown()
+    void DestroyContextLocked()
     {
-        ScopedContextExclusiveLock lock;
         if (g_Context == nullptr)
             return;
 
@@ -314,19 +253,24 @@ namespace Aoi::Gui
         for (Layer* layer : g_Context->Layers)                  { Delete(g_Context->GeneralAlloc, layer); }
         for (size_t i = 0; i < g_Context->Fonts.Size(); ++i)    { UnloadFont((FontHandle)i); }
         for (size_t i = 0; i < g_Context->Textures.Size(); ++i) { UnloadImage((TextureHandle)i); }
-        FlushPendingDestroyTextures();
 
         g_Context->Layers.ClearFree();
         g_Context->LayerStack.ClearFree();
         g_Context->Fonts.ClearFree();
         g_Context->Textures.ClearFree();
-        g_Context->PendingDestroyTextures.ClearFree();
         g_Context->StatePools.ClearFree();
         g_Context->KeysPressedThisFrame.ClearFree();
         g_Context->CharsPressedThisFrame.ClearFree();
+        g_Context->GlyphScratch.ClearFree();
 
-        g_Context->Backend->DestroyTexture(g_Context->Bitmap.Texture);
-        Free(g_Context->FontAlloc, g_Context->Bitmap.Pixels);
+        if (g_Context->Backend != nullptr && (g_Context->Bitmap.Texture.Tex != nullptr || g_Context->Bitmap.Texture.View != nullptr))
+            g_Context->Backend->DestroyTexture(g_Context->Bitmap.Texture);
+        g_Context->Bitmap.Texture = {};
+        if (g_Context->Bitmap.Pixels != nullptr)
+        {
+            Free(g_Context->FontAlloc, g_Context->Bitmap.Pixels);
+            g_Context->Bitmap.Pixels = nullptr;
+        }
 
         for (IDWriteFontFamily* family : g_Context->FallbackFamilies)
         {
@@ -342,10 +286,18 @@ namespace Aoi::Gui
         if (g_Context->DWriteFactory != nullptr)
             g_Context->DWriteFactory->Release();
 
-        if (g_Context->ShouldCoUninitialize && ::GetCurrentThreadId() == g_Context->CoInitThreadId)
-            CoUninitialize();
+        for (int i = 0; i < MouseIcon_COUNT; ++i)
+        {
+            if (g_Context->Mouse.OwnedTextures[i])
+            {
+                if (Handle h = g_Context->Mouse.Textures[i].exchange(0, std::memory_order_acq_rel))
+                    ::DestroyCursor(reinterpret_cast<HCURSOR>(h));
+                g_Context->Mouse.OwnedTextures[i] = false;
+            }
+        }
 
-        Delete(g_Context->GeneralAlloc, g_Context->Backend);
+        if (g_Context->Backend != nullptr)
+            Delete(g_Context->GeneralAlloc, g_Context->Backend);
 
         #ifdef _DEBUG
         StringBuilder<> sb;
@@ -358,6 +310,12 @@ namespace Aoi::Gui
 
         Delete(g_Context);
         g_Context = nullptr;
+    }
+
+    void Shutdown()
+    {
+        ScopedContextExclusiveLock lock;
+        DestroyContextLocked();
     }
 
     bool Initialized()
@@ -443,12 +401,92 @@ namespace Aoi::Gui
         return g_Context->Mouse.LmbDown;
     }
 
+    static HCURSOR LoadCursorFromCurResource(HMODULE hModule, int resId)
+    {
+        HRSRC resInfo = ::FindResourceW(hModule, MAKEINTRESOURCEW(resId), L"CURDATA");
+        if (resInfo == nullptr)
+            return nullptr;
+
+        HGLOBAL resMem = ::LoadResource(hModule, resInfo);
+        if (resMem == nullptr)
+            return nullptr;
+
+        const uint8* data = static_cast<const uint8*>(::LockResource(resMem));
+        const DWORD totalSize = ::SizeofResource(hModule, resInfo);
+        if (data == nullptr || totalSize < 6)
+            return nullptr;
+
+        const uint16 type = static_cast<uint16>(data[2] | (data[3] << 8));
+        const uint16 count = static_cast<uint16>(data[4] | (data[5] << 8));
+        if (type != 2 || count == 0 || static_cast<size_t>(6 + count * 16) > totalSize)
+            return nullptr;
+
+        const int targetSize = Max(16, ::GetSystemMetrics(SM_CXCURSOR));
+        int bestIdx = -1;
+        int bestScore = INT_MAX;
+
+        for (uint16 i = 0; i < count; ++i)
+        {
+            const uint8* e = data + 6 + i * 16;
+            const int w = (e[0] == 0) ? 256 : static_cast<int>(e[0]);
+            const int h = (e[1] == 0) ? 256 : static_cast<int>(e[1]);
+            const uint32 bytesInRes = static_cast<uint32>(e[8]) | (static_cast<uint32>(e[9]) << 8) |
+                                      (static_cast<uint32>(e[10]) << 16) | (static_cast<uint32>(e[11]) << 24);
+            const uint32 imgOff = static_cast<uint32>(e[12]) | (static_cast<uint32>(e[13]) << 8) |
+                                  (static_cast<uint32>(e[14]) << 16) | (static_cast<uint32>(e[15]) << 24);
+            if (bytesInRes == 0 || imgOff > totalSize || bytesInRes > totalSize - imgOff)
+                continue;
+
+            const int diff = Abs(w - targetSize) + Abs(h - targetSize);
+            // Slightly prefer larger over smaller on exact tie for crisp downscaling.
+            const int score = diff * 2 + ((w < targetSize) ? 1 : 0);
+            if (score < bestScore)
+            {
+                bestScore = score;
+                bestIdx = static_cast<int>(i);
+            }
+        }
+
+        if (bestIdx < 0)
+            return nullptr;
+
+        const uint8* e = data + 6 + bestIdx * 16;
+        const int w = (e[0] == 0) ? 256 : static_cast<int>(e[0]);
+        const int h = (e[1] == 0) ? 256 : static_cast<int>(e[1]);
+        const uint16 hotX = static_cast<uint16>(e[4] | (e[5] << 8));
+        const uint16 hotY = static_cast<uint16>(e[6] | (e[7] << 8));
+        const uint32 bytesInRes = static_cast<uint32>(e[8]) | (static_cast<uint32>(e[9]) << 8) |
+                                  (static_cast<uint32>(e[10]) << 16) | (static_cast<uint32>(e[11]) << 24);
+        const uint32 imgOff = static_cast<uint32>(e[12]) | (static_cast<uint32>(e[13]) << 8) |
+                              (static_cast<uint32>(e[14]) << 16) | (static_cast<uint32>(e[15]) << 24);
+
+        Vector<uint8> buf(g_Context->GeneralAlloc);
+        buf.Resize(static_cast<size_t>(bytesInRes) + 4);
+        buf[0] = static_cast<uint8>(hotX & 0xFF);
+        buf[1] = static_cast<uint8>(hotX >> 8);
+        buf[2] = static_cast<uint8>(hotY & 0xFF);
+        buf[3] = static_cast<uint8>(hotY >> 8);
+        memcpy(buf.Data() + 4, data + imgOff, bytesInRes);
+
+        return reinterpret_cast<HCURSOR>(::CreateIconFromResourceEx(
+            buf.Data(), static_cast<DWORD>(buf.Size()), FALSE, 0x00030000, w, h, LR_DEFAULTCOLOR));
+    }
+
     void SetMouseTexture(MouseIcon icon, Handle tex)
     {
         AOI_ASSERT(g_Context != nullptr);
         if (icon < 0 || icon >= MouseIcon_COUNT)
             return;
-        g_Context->Mouse.Textures[icon].store(tex, std::memory_order_release);
+        if (g_Context->Mouse.OwnedTextures[icon])
+        {
+            if (Handle prev = g_Context->Mouse.Textures[icon].exchange(tex, std::memory_order_acq_rel))
+                ::DestroyCursor(reinterpret_cast<HCURSOR>(prev));
+            g_Context->Mouse.OwnedTextures[icon] = false;
+        }
+        else
+        {
+            g_Context->Mouse.Textures[icon].store(tex, std::memory_order_release);
+        }
     }
 
     void SetMouseTextureFromRes(MouseIcon icon, Handle hModule, int res)
@@ -456,7 +494,16 @@ namespace Aoi::Gui
         AOI_ASSERT(g_Context != nullptr);
         if (icon < 0 || icon >= MouseIcon_COUNT)
             return;
-        g_Context->Mouse.Textures[icon].store((Handle)::LoadCursor((HMODULE)hModule, MAKEINTRESOURCE(res)), std::memory_order_release);
+
+        HCURSOR cur = LoadCursorFromCurResource(reinterpret_cast<HMODULE>(hModule), res);
+        bool owned = (cur != nullptr);
+        if (cur == nullptr)
+            cur = ::LoadCursorW(reinterpret_cast<HMODULE>(hModule), MAKEINTRESOURCEW(res));
+
+        const Handle prev = g_Context->Mouse.Textures[icon].exchange(reinterpret_cast<Handle>(cur), std::memory_order_acq_rel);
+        if (g_Context->Mouse.OwnedTextures[icon] && prev != 0)
+            ::DestroyCursor(reinterpret_cast<HCURSOR>(prev));
+        g_Context->Mouse.OwnedTextures[icon] = owned;
     }
 
     //
@@ -531,7 +578,11 @@ namespace Aoi::Gui
         newLayer->ZOrder = zOrder;
         ResetLayer(*newLayer);
 
-        g_Context->Layers.PushBack(newLayer);
+        // Keep layers sorted by ZOrder on insertion so EndFrame does not need to sort every frame.
+        size_t insertIdx = 0;
+        while (insertIdx < g_Context->Layers.Size() && g_Context->Layers[insertIdx]->ZOrder < zOrder)
+            ++insertIdx;
+        g_Context->Layers.Insert(insertIdx, newLayer);
 
         if (g_Context->CurrentLayer == nullptr)
             g_Context->CurrentLayer = newLayer;
@@ -1530,6 +1581,9 @@ namespace Aoi::Gui
     FontHandle LoadFont(Span<const uint8> rawData, FontWeight fallbackWeight)
     {
         AOI_ASSERT(g_Context != nullptr);
+        if (rawData.Data() == nullptr || rawData.Size() == 0)
+            return static_cast<FontHandle>(kSizeMax);
+
         IDWriteFactory5* factory = g_Context->DWriteFactory;
         IDWriteInMemoryFontFileLoader* loader = g_Context->DWriteFontFileLoader;
 
@@ -1539,20 +1593,34 @@ namespace Aoi::Gui
 
         ComPtr<IDWriteFontFile> pFontFile = nullptr;
         HRESULT res = loader->CreateInMemoryFontFileReference(factory, rawData.Data(), (UINT32)rawData.Size(), nullptr, &pFontFile);
-        AOI_PANIC(SUCCEEDED(res) && pFontFile != nullptr, g_Context->Logger, L"CreateInMemoryFontFileReference failed: %08X", res);
+        if (FAILED(res) || pFontFile == nullptr)
+        {
+            if (g_Context->Logger != nullptr)
+                LogError(*g_Context->Logger, L"CreateInMemoryFontFileReference failed: %08X", res);
+            return static_cast<FontHandle>(kSizeMax);
+        }
 
         BOOL isSupported = FALSE;
         DWRITE_FONT_FILE_TYPE fileType = DWRITE_FONT_FILE_TYPE_UNKNOWN;
         DWRITE_FONT_FACE_TYPE faceType = DWRITE_FONT_FACE_TYPE_UNKNOWN;
         UINT32 numFaces = 0;
         res = pFontFile->Analyze(&isSupported, &fileType, &faceType, &numFaces);
-        AOI_PANIC(SUCCEEDED(res) && isSupported && faceType != DWRITE_FONT_FACE_TYPE_UNKNOWN,
-            g_Context->Logger, L"Unsupported font data (hr=%08X, faceType=%d)", res, (int)faceType);
+        if (FAILED(res) || !isSupported || faceType == DWRITE_FONT_FACE_TYPE_UNKNOWN)
+        {
+            if (g_Context->Logger != nullptr)
+                LogError(*g_Context->Logger, L"Unsupported font data (hr=%08X, faceType=%d)", res, (int)faceType);
+            return static_cast<FontHandle>(kSizeMax);
+        }
 
         IDWriteFontFile* files[] = { pFontFile.Get() };
         IDWriteFontFace* pFontFace = nullptr;
         res = factory->CreateFontFace(faceType, 1, files, 0, DWRITE_FONT_SIMULATIONS_NONE, &pFontFace);
-        AOI_PANIC(SUCCEEDED(res) && pFontFace != nullptr, g_Context->Logger, L"CreateFontFace failed: %08X", res);
+        if (FAILED(res) || pFontFace == nullptr)
+        {
+            if (g_Context->Logger != nullptr)
+                LogError(*g_Context->Logger, L"CreateFontFace failed: %08X", res);
+            return static_cast<FontHandle>(kSizeMax);
+        }
 
         DWRITE_FONT_METRICS metrics;
         pFontFace->GetMetrics(&metrics);
@@ -1627,22 +1695,44 @@ namespace Aoi::Gui
         IDWriteFactory5* factory = g_Context->DWriteFactory;
 
         DWRITE_CONTAINER_TYPE containerType = factory->AnalyzeContainerType(rawData.Data(), (UINT32)rawData.Size());
-        AOI_PANIC(containerType == DWRITE_CONTAINER_TYPE_WOFF || containerType == DWRITE_CONTAINER_TYPE_WOFF2,
-            g_Context->Logger, L"Invalid WOFF/WOFF2 font container");
+        if (containerType != DWRITE_CONTAINER_TYPE_WOFF && containerType != DWRITE_CONTAINER_TYPE_WOFF2)
+        {
+            if (g_Context->Logger != nullptr)
+                LogError(*g_Context->Logger, L"Invalid WOFF/WOFF2 font container");
+            return static_cast<FontHandle>(kSizeMax);
+        }
         
         ComPtr<IDWriteFontFileStream> unpackedStream = nullptr;
         HRESULT res = factory->UnpackFontFile(containerType, rawData.Data(), (UINT32)rawData.Size(), &unpackedStream);
-        AOI_PANIC(SUCCEEDED(res) && unpackedStream != nullptr, g_Context->Logger, L"UnpackFontFile failed: %08X", res);
+        if (FAILED(res) || unpackedStream == nullptr)
+        {
+            if (g_Context->Logger != nullptr)
+                LogError(*g_Context->Logger, L"UnpackFontFile failed: %08X", res);
+            return static_cast<FontHandle>(kSizeMax);
+        }
 
         WoffLoader* loader = New<WoffLoader>(g_GlobalAlloc, unpackedStream.Get());
         res = factory->RegisterFontFileLoader(loader);
-        AOI_PANIC(SUCCEEDED(res), g_Context->Logger, L"RegisterFontFileLoader failed: %08X", res);
+        if (FAILED(res))
+        {
+            loader->Release();
+            if (g_Context->Logger != nullptr)
+                LogError(*g_Context->Logger, L"RegisterFontFileLoader failed: %08X", res);
+            return static_cast<FontHandle>(kSizeMax);
+        }
 
         static std::atomic<uint64> s_NextWoffKey{ 1 };
         const uint64 fontKey = s_NextWoffKey.fetch_add(1, std::memory_order_relaxed);
         ComPtr<IDWriteFontFile> fontFile = nullptr;
         res = factory->CreateCustomFontFileReference(&fontKey, sizeof(fontKey), loader, &fontFile);
-        AOI_PANIC(SUCCEEDED(res) && fontFile != nullptr, g_Context->Logger, L"CreateCustomFontFileReference failed: %08X", res);
+        if (FAILED(res) || fontFile == nullptr)
+        {
+            factory->UnregisterFontFileLoader(loader);
+            loader->Release();
+            if (g_Context->Logger != nullptr)
+                LogError(*g_Context->Logger, L"CreateCustomFontFileReference failed: %08X", res);
+            return static_cast<FontHandle>(kSizeMax);
+        }
 
         BOOL isSupported = FALSE;
         DWRITE_FONT_FILE_TYPE fileType = DWRITE_FONT_FILE_TYPE_UNKNOWN;
@@ -1658,8 +1748,10 @@ namespace Aoi::Gui
         {
             factory->UnregisterFontFileLoader(loader);
             loader->Release();
+            if (g_Context->Logger != nullptr)
+                LogError(*g_Context->Logger, L"CreateFontFace (WOFF) failed: %08X", res);
+            return static_cast<FontHandle>(kSizeMax);
         }
-        AOI_PANIC(SUCCEEDED(res) && pFontFace != nullptr, g_Context->Logger, L"CreateFontFace (WOFF) failed: %08X", res);
 
         DWRITE_FONT_METRICS metrics;
         pFontFace->GetMetrics(&metrics);
@@ -1685,16 +1777,27 @@ namespace Aoi::Gui
 
         ComPtr<IDWriteFontCollection> pCollection;
         HRESULT res = factory->GetSystemFontCollection(&pCollection);
-        AOI_PANIC(SUCCEEDED(res) && pCollection != nullptr, g_Context->Logger, L"GetSystemFontCollection failed: %08X", res);
+        if (FAILED(res) || pCollection == nullptr)
+        {
+            if (g_Context->Logger != nullptr)
+                LogError(*g_Context->Logger, L"GetSystemFontCollection failed: %08X", res);
+            return static_cast<FontHandle>(kSizeMax);
+        }
 
         uint32 index = 0;
         BOOL exists = FALSE;
         res = pCollection->FindFamilyName(fontFamilyName, &index, &exists);
-        AOI_PANIC(SUCCEEDED(res) && exists, g_Context->Logger, L"System font family not found: %ls", fontFamilyName);
+        if (FAILED(res) || !exists)
+        {
+            if (g_Context->Logger != nullptr)
+                LogError(*g_Context->Logger, L"System font family not found: %ls", fontFamilyName);
+            return static_cast<FontHandle>(kSizeMax);
+        }
 
         ComPtr<IDWriteFontFamily> pFamily;
         res = pCollection->GetFontFamily(index, &pFamily);
-        AOI_PANIC(SUCCEEDED(res) && pFamily != nullptr, g_Context->Logger, L"GetFontFamily failed: %08X", res);
+        if (FAILED(res) || pFamily == nullptr)
+            return static_cast<FontHandle>(kSizeMax);
 
         ComPtr<IDWriteFont> pFont;
         res = pFamily->GetFirstMatchingFont
@@ -1704,11 +1807,13 @@ namespace Aoi::Gui
             italic ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL,
             &pFont
         );
-        AOI_PANIC(SUCCEEDED(res) && pFont != nullptr, g_Context->Logger, L"GetFirstMatchingFont failed: %08X", res);
+        if (FAILED(res) || pFont == nullptr)
+            return static_cast<FontHandle>(kSizeMax);
 
         IDWriteFontFace* pFontFace = nullptr;
         res = pFont->CreateFontFace(&pFontFace);
-        AOI_PANIC(SUCCEEDED(res) && pFontFace != nullptr, g_Context->Logger, L"CreateFontFace failed: %08X", res);
+        if (FAILED(res) || pFontFace == nullptr)
+            return static_cast<FontHandle>(kSizeMax);
 
         DWRITE_FONT_METRICS metrics;
         pFontFace->GetMetrics(&metrics);
@@ -1747,7 +1852,6 @@ namespace Aoi::Gui
         if (Font*& font = g_Context->Fonts[idx])
         {
             font->Glyphs.ClearFree();
-            font->Kernings.ClearFree();
             for (IDWriteFontFace* fallback : font->FallbackFaces)
             {
                 if (fallback != nullptr)
@@ -1808,23 +1912,17 @@ namespace Aoi::Gui
         run.glyphIndices = &glyphIndex;
 
         IDWriteGlyphRunAnalysis* analysis = nullptr;
-        IDWriteFactory2* factory2 = nullptr;
-        HRESULT hr = g_Context->DWriteFactory->QueryInterface(__uuidof(IDWriteFactory2), (void**)&factory2);
-        if (SUCCEEDED(hr) && factory2 != nullptr)
-        {
-            hr = factory2->CreateGlyphRunAnalysis
-            (
-                &run,
-                nullptr,
-                DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC, 
-                DWRITE_MEASURING_MODE_NATURAL,
-                DWRITE_GRID_FIT_MODE_DISABLED,
-                DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE,
-                0.0f, 0.0f,
-                &analysis
-            );
-            factory2->Release();
-        }
+        HRESULT hr = g_Context->DWriteFactory->CreateGlyphRunAnalysis
+        (
+            &run,
+            nullptr,
+            DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC,
+            DWRITE_MEASURING_MODE_NATURAL,
+            DWRITE_GRID_FIT_MODE_DISABLED,
+            DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE,
+            0.0f, 0.0f,
+            &analysis
+        );
 
         RECT rect{};
         if (SUCCEEDED(hr) && analysis != nullptr)
@@ -1868,17 +1966,19 @@ namespace Aoi::Gui
                     atlas.CurY = targetY;
                     atlas.LineH = nextLineH;
 
-                    uint32 bufferSize = w * h;
-                    uint8* alphaBuffer = (uint8*)Alloc(g_Context->FontAlloc, bufferSize);
-                    if (alphaBuffer != nullptr)
+                    const uint32 bufferSize = w * h;
+                    g_Context->GlyphScratch.Resize(bufferSize);
+                    uint8* alphaBuffer = g_Context->GlyphScratch.Data();
+                    if (alphaBuffer != nullptr &&
+                        SUCCEEDED(analysis->CreateAlphaTexture(DWRITE_TEXTURE_ALIASED_1x1, &rect, alphaBuffer, bufferSize)))
                     {
-                        memset(alphaBuffer, 0, bufferSize);
-                        analysis->CreateAlphaTexture(DWRITE_TEXTURE_ALIASED_1x1, &rect, alphaBuffer, bufferSize);
-
                         for (uint32 y = 0; y < h; ++y)
+                        {
+                            uint8* dstRow = atlas.Pixels + (atlas.CurY + y) * kBitmapSize + atlas.CurX;
+                            const uint8* srcRow = alphaBuffer + y * w;
                             for (uint32 x = 0; x < w; ++x)
-                                atlas.Pixels[(atlas.CurY + y) * kBitmapSize + (atlas.CurX + x)] = g_Context->GammaLUT[alphaBuffer[y * w + x]];
-                        Free(g_Context->FontAlloc, alphaBuffer);
+                                dstRow[x] = g_Context->GammaLUT[srcRow[x]];
+                        }
 
                         atlas.DirtyRect.MinX = Min(atlas.DirtyRect.MinX, atlas.CurX);
                         atlas.DirtyRect.MinY = Min(atlas.DirtyRect.MinY, atlas.CurY);
@@ -1909,9 +2009,9 @@ namespace Aoi::Gui
 
         if (atlasSpaceOk && w > 0 && h > 0)
         {
-            float invSize = 1.0f / (float)kBitmapSize;
-            glyph.UV0 = { (atlas.CurX + 0.5f) * invSize, (atlas.CurY + 0.5f) * invSize };
-            glyph.UV1 = { (atlas.CurX + w - 0.5f) * invSize, (atlas.CurY + h - 0.5f) * invSize };
+            const float invSize = 1.0f / (float)kBitmapSize;
+            glyph.UV0 = { static_cast<float>(atlas.CurX) * invSize, static_cast<float>(atlas.CurY) * invSize };
+            glyph.UV1 = { static_cast<float>(atlas.CurX + w) * invSize, static_cast<float>(atlas.CurY + h) * invSize };
 
             atlas.CurX += w + 1;
             atlas.LineH = Max(atlas.LineH, h);
@@ -2050,10 +2150,7 @@ namespace Aoi::Gui
         Texture2D& tex = g_Context->Textures[idx];
         if (tex.Tex != nullptr || tex.View != nullptr)
         {
-            if (t_FrameLockHeld)
-                g_Context->PendingDestroyTextures.PushBack(tex);
-            else
-                g_Context->Backend->DestroyTexture(tex);
+            g_Context->Backend->DestroyTexture(tex);
             tex = {};
         }
     }
@@ -2102,7 +2199,7 @@ namespace Aoi::Gui
 
     WStringView GetKeyName(uint8 vk)
     {
-        return g_KeyToName[vk].CStr();
+        return g_KeyToName[vk].View();
     }
 
     const Vector<uint8>& GetJustPressedKeys()
@@ -2232,7 +2329,7 @@ namespace Aoi::Gui
         return nullptr;
     }
 
-    void Initialize(Handle hwnd)
+    bool Initialize(Handle hwnd)
     {        
         AOI_ASSERT(g_Context != nullptr && "Not initialized");
         Context& ctx = *g_Context;
@@ -2261,6 +2358,12 @@ namespace Aoi::Gui
 
         {
             ctx.Bitmap.Pixels = (uint8*)Alloc(ctx.FontAlloc, (size_t)kBitmapSize * kBitmapSize);
+            if (ctx.Bitmap.Pixels == nullptr)
+            {
+                if (ctx.Logger != nullptr)
+                    LogError(*ctx.Logger, L"Failed to allocate font atlas buffer");
+                return false;
+            }
             memset(ctx.Bitmap.Pixels, 0, (size_t)kBitmapSize * kBitmapSize);
             ctx.Bitmap.DirtyRect.MinX = ctx.Bitmap.DirtyRect.MinY = (uint32)-1;
         }
@@ -2268,25 +2371,37 @@ namespace Aoi::Gui
         // DirectWrite
         {
             HRESULT res = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory5), (IUnknown**)&ctx.DWriteFactory);
-            AOI_PANIC(SUCCEEDED(res) && ctx.DWriteFactory != nullptr, ctx.Logger, L"DWriteCreateFactory failed: %08X", res);
+            if (FAILED(res) || ctx.DWriteFactory == nullptr)
+            {
+                if (ctx.Logger != nullptr)
+                    LogError(*ctx.Logger, L"DWriteCreateFactory failed: %08X", res);
+                return false;
+            }
 
             ctx.Gamma = 1.2f;
             GenerateGammaLUT(ctx.GammaLUT, ctx.Gamma, ctx.Contrast);
 
             res = ctx.DWriteFactory->CreateInMemoryFontFileLoader(&ctx.DWriteFontFileLoader);
-            AOI_PANIC(SUCCEEDED(res) && ctx.DWriteFontFileLoader != nullptr, ctx.Logger, L"CreateInMemoryFontFileLoader failed: %08X", res);
+            if (FAILED(res) || ctx.DWriteFontFileLoader == nullptr)
+            {
+                if (ctx.Logger != nullptr)
+                    LogError(*ctx.Logger, L"CreateInMemoryFontFileLoader failed: %08X", res);
+                return false;
+            }
 
             res = ctx.DWriteFactory->RegisterFontFileLoader(ctx.DWriteFontFileLoader);
-            AOI_PANIC(SUCCEEDED(res), ctx.Logger, L"RegisterFontFileLoader failed: %08X", res);
+            if (FAILED(res))
+            {
+                if (ctx.Logger != nullptr)
+                    LogError(*ctx.Logger, L"RegisterFontFileLoader failed: %08X", res);
+                return false;
+            }
 
             InitFallbackFamilies(ctx.DWriteFactory, ctx.FallbackFamilies);
         }
 
         InitKeyNames();
-
-        HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
-        ctx.ShouldCoUninitialize = SUCCEEDED(hr);
-        ctx.CoInitThreadId = ::GetCurrentThreadId();
+        return true;
     }
 
     static void InitKeyNames()
@@ -2393,6 +2508,13 @@ namespace Aoi::Gui
                     if (message.Hwnd != nullptr && targetHwnd != nullptr && (HWND)message.Hwnd != targetHwnd)
                         ::MapWindowPoints((HWND)message.Hwnd, targetHwnd, &pt, 1);
                     Vector2 newPos((float)pt.x, (float)pt.y);
+                    if (ctx.Viewport.ClientSize.X > 0.f && ctx.Viewport.ClientSize.Y > 0.f &&
+                        ctx.Viewport.Size.X > 0.f && ctx.Viewport.Size.Y > 0.f &&
+                        ctx.Viewport.ClientSize != ctx.Viewport.Size)
+                    {
+                        newPos.X *= ctx.Viewport.Size.X / ctx.Viewport.ClientSize.X;
+                        newPos.Y *= ctx.Viewport.Size.Y / ctx.Viewport.ClientSize.Y;
+                    }
                     mouse.DeltaPos += (newPos - mouse.Pos);
                     mouse.Pos = newPos;
                     break;
@@ -2513,7 +2635,19 @@ namespace Aoi::Gui
     {
         RECT rect = {};
         ::GetClientRect((HWND)viewport.Hwnd, &rect);
-        const Vector2 newSize((float)(rect.right - rect.left), (float)(rect.bottom - rect.top));
+        viewport.ClientSize = Vector2((float)(rect.right - rect.left), (float)(rect.bottom - rect.top));
+
+        if (g_Context != nullptr)
+        {
+            const uint64 packed = g_Context->BackBufferSizePacked.load(std::memory_order_acquire);
+            const uint32 bbW = static_cast<uint32>(packed & 0xFFFFFFFFULL);
+            const uint32 bbH = static_cast<uint32>(packed >> 32);
+            viewport.BackBufferSize = Vector2(static_cast<float>(bbW), static_cast<float>(bbH));
+        }
+
+        const Vector2 newSize = (viewport.BackBufferSize.X > 0.f && viewport.BackBufferSize.Y > 0.f)
+            ? viewport.BackBufferSize
+            : viewport.ClientSize;
         const bool sizeChanged = (newSize != viewport.Size);
         viewport.Size = newSize;
 

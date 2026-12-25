@@ -30,6 +30,7 @@ namespace Aoi::Menu
         Aoi::Gui::TextureHandle Icon = Aoi::kSizeMax;
     };
 
+    void ResetWidgetFrameState();
     void Label(Aoi::Gui::FontHandle hFont, Aoi::WStringView text, float fontH, Aoi::Gui::Color col);
     void MainLabel(Aoi::WStringView text);
     void MainLabel(Aoi::WStringView text, const Aoi::Gui::Color& col);

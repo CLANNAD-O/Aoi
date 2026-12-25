@@ -55,6 +55,7 @@ namespace Aoi::Menu
 
     void Render()
     {
+        ResetWidgetFrameState();
         BeginWindow();
         {
             if (BeginSidePanel())

@@ -1,5 +1,12 @@
 #pragma once
 
+#ifdef AOI_PRECOMPILED_SHADERS
+#include <gui_vs_dx11.h>
+#include <gui_ps_dx11.h>
+#include <gui_vs_dx12.h>
+#include <gui_ps_dx12.h>
+#else
+
 namespace Aoi::Gui
 {
     inline constexpr const char* g_VertexShaderText = R"(
@@ -12,33 +19,29 @@ struct VS_INPUT
 {
     float4 params14 : PARAMS0;
     float4 params58 : PARAMS1;
-    float4 params912 : PARAMS2;
-    float param13 : PARAM0;
-    float param14 : PARAM1;
+    float  param9   : PARAM0;
 
-    float4 color1 : COLOR0;
-    float4 color2 : COLOR1;
+    float4 color1   : COLOR0;
+    float4 color2   : COLOR1;
 
-    float2 sincos : SINCOS0;
-    uint type : TYPE0;
+    float2 sincos   : SINCOS0;
+    uint   type     : TYPE0;
 };
 
 struct VS_OUTPUT
 {
     float4 pos : SV_POSITION;
 
-    float4 params14 : PARAMS0;
-    float4 params58 : PARAMS1;
-    float4 params912 : PARAMS2;
-    float param13 : PARAM0;
-    float param14 : PARAM1;
-
-    float4 color1 : COLOR0;
-    float4 color2 : COLOR1;
+    nointerpolation float4 params14 : PARAMS0;
+    nointerpolation float4 params58 : PARAMS1;
+    nointerpolation float  param9   : PARAM0;
+    nointerpolation float4 color1   : COLOR0;
+    nointerpolation float4 color2   : COLOR1;
+    nointerpolation float2 sincos   : SINCOS0;
+    nointerpolation uint   type     : TYPE0;
 
     float2 pixPos : TEXCOORD0;
-    float2 sincos : SINCOS0;
-    nointerpolation uint type : TYPE0;
+    float2 uv     : TEXCOORD1;
 };
 
 float2 safeNormalize(float2 v, float2 fallback)
@@ -113,7 +116,6 @@ float2 calcTriangle(VS_INPUT input, uint vertId)
     b = rotate(b, center, input.sincos);
     c = rotate(c, center, input.sincos);
 
-    // Emit degenerate second triangle for vertices 3..5 (DrawInstanced uses 6 vertices).
     if (vertId >= 3)
         return a;
 
@@ -166,31 +168,22 @@ VS_OUTPUT main(VS_INPUT input, uint vertId : SV_VertexID)
     input.sincos.x = -input.sincos.x;
 
     VS_OUTPUT output;
-    output.pixPos = float2(0.0f, 0.0f);
+    output.pixPos = float2(0.0, 0.0);
+    output.uv = float2(0.0, 0.0);
 
     switch (input.type)
     {
-        case 1: output.pixPos = calcEllipse(input, vertId); break;
+        case 1:
+            output.pixPos = calcEllipse(input, vertId);
+            break;
         case 7:
         {
             float2 vert_to_uv[6] = { {0,0}, {1,0}, {0,1}, {0,1}, {1,0}, {1,1} };
-
-            float2 uvMin = input.params58.xy;
-            float2 uvMax = input.params58.zw;
-
-            input.params58.xy = lerp(uvMin, uvMax, vert_to_uv[vertId]);
+            output.uv = lerp(input.params58.xy, input.params58.zw, vert_to_uv[vertId]);
             output.pixPos = calcGlyphRect(input, vertId);
             break;
         }
         case 5:
-        {
-            float2 a = input.params14.xy;
-            float2 b = input.params14.zw;
-            input.params14.xy = min(a, b);
-            input.params14.zw = max(a, b);
-            output.pixPos = calcRect(input, vertId);
-            break;
-        }
         case 2:
         {
             float2 a = input.params14.xy;
@@ -200,20 +193,22 @@ VS_OUTPUT main(VS_INPUT input, uint vertId : SV_VertexID)
             output.pixPos = calcRect(input, vertId);
             break;
         }
-        case 3: output.pixPos = calcTriangle(input, vertId); break;
-        case 4: output.pixPos = calcLine(input, vertId); break;
+        case 3:
+            output.pixPos = calcTriangle(input, vertId);
+            break;
+        case 4:
+            output.pixPos = calcLine(input, vertId);
+            break;
     }
 
     output.params14 = input.params14;
     output.params58 = input.params58;
-    output.params912 = input.params912;
-    output.param13 = input.param13;
-    output.param14 = input.param14;
-    output.color1 = input.color1;
-    output.color2 = input.color2;
-    output.sincos = input.sincos;
-    output.type = input.type;
-    output.pos = mul(ProjectionMatrix, float4(output.pixPos, 0.f, 1.f));
+    output.param9   = input.param9;
+    output.color1   = input.color1;
+    output.color2   = input.color2;
+    output.sincos   = input.sincos;
+    output.type     = input.type;
+    output.pos      = mul(ProjectionMatrix, float4(output.pixPos, 0.0, 1.0));
 
     return output;
 }
@@ -224,18 +219,16 @@ struct PS_INPUT
 {
     float4 pos : SV_POSITION;
 
-    float4 params14 : PARAMS0;
-    float4 params58 : PARAMS1;
-    float4 params912 : PARAMS2;
-    float param13 : PARAM0;
-    float param14 : PARAM1;
-
-    float4 color1 : COLOR0;
-    float4 color2 : COLOR1;
+    nointerpolation float4 params14 : PARAMS0;
+    nointerpolation float4 params58 : PARAMS1;
+    nointerpolation float  param9   : PARAM0;
+    nointerpolation float4 color1   : COLOR0;
+    nointerpolation float4 color2   : COLOR1;
+    nointerpolation float2 sincos   : SINCOS0;
+    nointerpolation uint   type     : TYPE0;
 
     float2 pixPos : TEXCOORD0;
-    float2 sincos : SINCOS0;
-    nointerpolation uint type : TYPE0;
+    float2 uv     : TEXCOORD1;
 };
 
 float2 fastMap(float2 p, float2 center, float2 sincos)
@@ -256,7 +249,7 @@ float pixelAA(float2 p, float scale)
 float sdEllipse(float2 p, float2 center, float2 r)
 {
     float2 safeR = max(r, float2(1e-4, 1e-4));
-    float2 q = (p - center) + 1e-6f;
+    float2 q = (p - center) + 1e-6;
 
     float k1 = length(q / safeR);
     float k2 = length(q / (safeR * safeR));
@@ -275,8 +268,8 @@ float4 shaderEllipse(PS_INPUT input)
     float d  = sdEllipse(pRot, center, r);
     float aa = pixelAA(p, 0.7);
 
-    float s_d = abs(d + th * 0.5f) - th * 0.5f;
-    float s_mask = smoothstep(aa, -aa, s_d) * step(0.0001f, th);
+    float s_d = abs(d + th * 0.5) - th * 0.5;
+    float s_mask = smoothstep(aa, -aa, s_d) * step(0.0001, th);
 
     float f_mask = smoothstep(aa, -aa, d);
 
@@ -294,6 +287,7 @@ float sdRect(float2 p, float2 a, float2 b, float4 r)
 
     float2 s = step(0.0, p);
     float rad = lerp(lerp(r.x, r.y, s.x), lerp(r.w, r.z, s.x), s.y);
+    rad = min(rad, min(halfSize.x, halfSize.y));
 
     float2 d = abs(p) - halfSize + rad;
     return min(max(d.x, d.y), 0.0) + length(max(d, 0.0)) - rad;
@@ -305,7 +299,7 @@ float4 shaderRect(PS_INPUT input)
     float2 a  = input.params14.xy;
     float2 b  = input.params14.zw;
     float4 r  = input.params58;
-    float  th = input.params912.x;
+    float  th = input.param9;
 
     float2 halfSize = abs(b - a) * 0.5;
     float2 center   = a + halfSize;
@@ -347,14 +341,14 @@ float4 shaderTriangle(PS_INPUT input)
     float2 c  = input.params58.xy;
     float th  = input.params58.z;
 
-    float2 center = (a + b + c) / 3.0f;
+    float2 center = (a + b + c) / 3.0;
     float2 pRot   = fastMap(p, center, input.sincos);
 
     float d  = sdTriangle(pRot, a, b, c);
     float aa = pixelAA(p, 0.5);
 
-    float s_d = abs(d + th * 0.5f) - th * 0.5f;
-    float s_mask = smoothstep(aa, -aa, s_d) * step(0.0001f, th);
+    float s_d = abs(d + th * 0.5) - th * 0.5;
+    float s_mask = smoothstep(aa, -aa, s_d) * step(0.0001, th);
 
     float f_mask = smoothstep(aa, -aa, d);
 
@@ -375,39 +369,38 @@ float sdSegment(float2 p, float2 a, float2 b)
 
 float4 shaderLine(PS_INPUT input)
 {
-    float2 p = input.pixPos;
-
+    float2 p  = input.pixPos;
     float2 a  = input.params14.xy;
     float2 b  = input.params14.zw;
     float  th = input.params58.x;
 
-    float4 fillColor = input.color1;
-
     float2 center = (a + b) * 0.5;
     float2 pRot   = fastMap(p, center, input.sincos);
 
-    float d = sdSegment(pRot, a, b) - th * 0.5;
+    float d  = sdSegment(pRot, a, b) - th * 0.5;
     float aa = pixelAA(p, 0.5);
 
     float coverage = smoothstep(aa, -aa, d);
 
-    float4 finalColor = fillColor;
+    float4 finalColor = input.color1;
     finalColor.a *= coverage;
     finalColor.rgb *= finalColor.a;
 
     return finalColor;
 }
 
-sampler sampler0 : register(s0);
-Texture2D texture0 : register(t0);
+sampler pointSampler  : register(s0);
+sampler linearSampler : register(s1);
+Texture2D texture0     : register(t0);
 Texture2D atlasTexture : register(t2);
+
 float4 shaderImage(PS_INPUT input)
 {
     float2 p = input.pixPos;
     float2 a = input.params14.xy;
     float2 b = input.params14.zw;
 
-    float r = input.params912.x;
+    float r = input.param9;
     float4 r4 = float4(r, r, r, r);
 
     float2 halfSize = abs(b - a) * 0.5;
@@ -417,7 +410,7 @@ float4 shaderImage(PS_INPUT input)
     float2 size = max(b - a, float2(1e-4, 1e-4));
     float2 t = saturate((pRot - a) / size);
     float2 uv = lerp(input.params58.xy, input.params58.zw, t);
-    float4 src = texture0.Sample(sampler0, uv);
+    float4 src = texture0.SampleLevel(linearSampler, uv, 0.0);
 
     float d = sdRect(pRot, a, b, r4);
     float aa = pixelAA(p, 0.5);
@@ -433,8 +426,7 @@ float4 shaderImage(PS_INPUT input)
 
 float4 shaderGlyph(PS_INPUT input)
 {
-    float2 uv = input.params58.xy;
-    float a = atlasTexture.Sample(sampler0, uv).r;
+    float a = atlasTexture.SampleLevel(pointSampler, input.uv, 0.0).r;
 
     float4 col = input.color1;
     col.a *= a;
@@ -454,7 +446,8 @@ float4 main(PS_INPUT input) : SV_Target
         case 5: return shaderImage(input);
         case 7: return shaderGlyph(input);
     }
-    return float4(0,0,0,0);
+    return float4(0, 0, 0, 0);
 }
 )";
 }
+#endif

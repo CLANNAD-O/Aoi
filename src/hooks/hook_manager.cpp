@@ -19,19 +19,22 @@ namespace Aoi::Hooks
             return false;
         }
 
-        auto res = SafetyHookInline::create(target, detour, SafetyHookInline::StartDisabled);
-        if (!res.has_value())
-        {
-            Aoi::LogError(App::Logger(), L"Failed to hook %hs. Error %d", name, (int)res.error().type);
-            return false;
-        }
-
         ::AcquireSRWLockExclusive(&g_HooksLock);
         if (out)
         {
             (void)out.disable();
             g_ActiveHooks.FindErase(&out);
+            out = {};
         }
+
+        auto res = SafetyHookInline::create(target, detour, SafetyHookInline::StartDisabled);
+        if (!res.has_value())
+        {
+            ::ReleaseSRWLockExclusive(&g_HooksLock);
+            Aoi::LogError(App::Logger(), L"Failed to hook %hs. Error %d", name, (int)res.error().type);
+            return false;
+        }
+
         out = std::move(*res);
         auto enableRes = out.enable();
         if (!enableRes.has_value())

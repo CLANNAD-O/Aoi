@@ -3,4 +3,5 @@
 namespace Aoi::GraphicsHooks
 {
     bool Install();
+    void Shutdown();
 }
