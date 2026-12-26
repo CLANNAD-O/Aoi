@@ -223,7 +223,8 @@ namespace System
                 }
                 else
                 {
-                    (void)uvm_gchandle_new(reinterpret_cast<UvmObject*>(loaded), false);
+                    // Pinned: cached raw pointers must survive a moving GC (Mono SGen).
+                    (void)uvm_gchandle_new(reinterpret_cast<UvmObject*>(loaded), true);
                     CacheEntry entry{};
                     memcpy(entry.Name, assemblyString, nameLen + 1);
                     entry.Assembly = loaded;

@@ -212,15 +212,17 @@ namespace Aoi::Gui
 
     DirectX12Backend::DirectX12Backend(Context& ctx, ID3D12Device* device, ID3D12CommandQueue* commandQueue, IDXGISwapChain3* swapChain)
         : m_Context(ctx)
-        , m_Device(device)
-        , m_CommandQueue(commandQueue)
-        , m_SwapChain(swapChain)
         , m_Frames(ctx.GeneralAlloc)
         , m_PendingCopies(ctx.GeneralAlloc)
         , m_DeferredReleases(ctx.GeneralAlloc)
     {
         if (device == nullptr || commandQueue == nullptr || swapChain == nullptr)
             return;
+
+        // Only store the interfaces once the AddRef below pairs with the destructor's Release.
+        m_Device = device;
+        m_CommandQueue = commandQueue;
+        m_SwapChain = swapChain;
 
         m_Device->AddRef();
         m_CommandQueue->AddRef();
@@ -1320,7 +1322,8 @@ namespace Aoi::Gui
         }
 
         g_Dx12Backend = graphicsApi;
-        g_Context->Bitmap.Texture = g_Context->Backend->CreateTexture(TextureFormat::R8_UNorm, nullptr, kBitmapSize, kBitmapSize, 1);
+        // Upload the zeroed CPU atlas so stray samples outside glyph boxes never read stale VRAM.
+        g_Context->Bitmap.Texture = g_Context->Backend->CreateTexture(TextureFormat::R8_UNorm, g_Context->Bitmap.Pixels, kBitmapSize, kBitmapSize, 1);
         if (g_Context->Bitmap.Texture.View == nullptr)
         {
             DestroyContextLocked();

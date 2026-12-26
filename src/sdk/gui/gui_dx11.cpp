@@ -770,7 +770,8 @@ namespace Aoi::Gui
             return false;
         }
 
-        g_Context->Bitmap.Texture = g_Context->Backend->CreateTexture(TextureFormat::R8_UNorm, nullptr, kBitmapSize, kBitmapSize, 1);
+        // Upload the zeroed CPU atlas so stray samples outside glyph boxes never read stale VRAM.
+        g_Context->Bitmap.Texture = g_Context->Backend->CreateTexture(TextureFormat::R8_UNorm, g_Context->Bitmap.Pixels, kBitmapSize, kBitmapSize, 1);
         if (g_Context->Bitmap.Texture.View == nullptr)
         {
             DestroyContextLocked();

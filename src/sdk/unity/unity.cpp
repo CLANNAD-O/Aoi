@@ -754,7 +754,8 @@ UvmReflectionType* uvm_type_get_object(UvmType* type)
         }
         else
         {
-            (void)uvm_gchandle_new(reinterpret_cast<UvmObject*>(resolved), false);
+            // Pinned: cached raw pointers must survive a moving GC (Mono SGen).
+            (void)uvm_gchandle_new(reinterpret_cast<UvmObject*>(resolved), true);
             s_Cache.Insert(type, resolved);
         }
         ::ReleaseSRWLockExclusive(&s_Lock);
@@ -1400,7 +1401,8 @@ UvmReflectionMethod* uvm_method_get_object(UvmMethod* method)
         }
         else
         {
-            (void)uvm_gchandle_new(reinterpret_cast<UvmObject*>(refMethod), false);
+            // Pinned: cached raw pointers must survive a moving GC (Mono SGen).
+            (void)uvm_gchandle_new(reinterpret_cast<UvmObject*>(refMethod), true);
             s_Cache.Insert(method, refMethod);
         }
         ::ReleaseSRWLockExclusive(&s_Lock);
@@ -1477,7 +1479,8 @@ UvmReflectionField* uvm_field_get_object(UvmField* uvmField)
         }
         else
         {
-            (void)uvm_gchandle_new(reinterpret_cast<UvmObject*>(uvmRefField), false);
+            // Pinned: cached raw pointers must survive a moving GC (Mono SGen).
+            (void)uvm_gchandle_new(reinterpret_cast<UvmObject*>(uvmRefField), true);
             s_Cache.Insert(uvmField, uvmRefField);
         }
         ::ReleaseSRWLockExclusive(&s_Lock);
